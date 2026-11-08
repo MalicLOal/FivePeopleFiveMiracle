@@ -1,4 +1,4 @@
-# FivePeopleFiveMiracle. — SecuReview
+# FivePeopleFiveMiracle — SecuReview
 
 컴퓨터를 좋아하는 모든 사람을 위한 사이트의 1단계, **SecuReview(코드 보안 검사)**.
 Java 코드를 올리면 정적 분석(SpotBugs + FindSecBugs)으로 의심 지점을 찾고,

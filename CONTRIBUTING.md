@@ -15,8 +15,9 @@
 2. 필요한 프로그램: Git, JDK 17, IntelliJ IDEA (화면 작업이면 Node.js도). 버전은 `README.md` 참고.
 3. 내 컴퓨터로 받기 (clone)
    - IntelliJ 시작 화면 → **저장소 복제(Get from VCS)**
-   - URL: `https://github.com/MalicLOal/FivePeopleFiveMiracle..git`
-   - 처음 한 번 GitHub 로그인 창이 뜨면 로그인합니다.
+   - URL: `https://github.com/MalicLOal/FivePeopleFiveMiracle.git`
+   - 처음 한 번 GitHub 로그인 창이 뜨면 로그인합니다 (비공개 저장소라 필요).
+   - **디렉터리 이름 끝에 점(.)이 없는지** 확인 (Windows는 점으로 끝나는 폴더를 못 만듦)
 4. 커밋에 내 이름이 찍히도록 설정 (PowerShell)
    ```powershell
    git config --global user.name "홍길동"
