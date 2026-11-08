@@ -1,0 +1,25 @@
+# 빌드 결과물
+backend/build/
+backend/.gradle/
+frontend/node_modules/
+frontend/dist/
+**/__pycache__/
+
+# 실행 중 생기는 데이터 (데모용 H2 DB, 업로드 파일)
+backend/data/
+backend/uploads/
+
+# IDE 설정
+.idea/
+*.iml
+.vscode/
+out/
+
+# 운영체제
+.DS_Store
+Thumbs.db
+
+# 비밀값은 절대 올리지 않기
+.env
+*.env
+application-secret.yml
