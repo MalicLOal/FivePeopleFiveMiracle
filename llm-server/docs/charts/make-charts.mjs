@@ -66,45 +66,45 @@ function hbar(x, y, len, h, color, tip) {
 
 // 1. 테스트 수
 {
-  const v = ["v0.1", "v0.2", "v0.3", "v0.4", "v0.5", "v0.6", "v0.7", "v0.8", "v0.9", "v1.0.0", "v1.0.3", "v1.1.0"];
-  const n = [12, 20, 45, 51, 57, 65, 72, 76, 78, 88, 104, 135];
+  const v = ["v0.1", "v0.2", "v0.3", "v0.4", "v0.5", "v0.6", "v0.7", "v0.8", "v0.9", "v1.0.0", "v1.0.3", "v1.1.0", "v1.1.2"];
+  const n = [12, 20, 45, 51, 57, 65, 72, 76, 78, 88, 104, 135, 138];
   const box = { l: 56, r: 640, t: 72, b: 270 };
   const g = yGrid(box, 150, [0, 50, 100, 150]);
   const xs = v.map((_, i) => box.l + 18 + (i * (box.r - box.l - 50)) / (v.length - 1));
   save("tests-by-version.svg", 680, 305, "버전별 자동 테스트 수", "모든 테스트 통과 기준", g.body +
     line(xs, g.y, n, "--s1", (i) => `${v[i]}: ${n[i]}개`) +
     v.map((s, i) => txt(xs[i], box.b + 20, s, "tick", "middle")).join("") +
-    txt(xs[0], g.y(n[0]) - 12, "12개", "v", "middle") + txt(xs[11], g.y(n[11]) - 12, "135개", "v", "middle"));
+    txt(xs[0], g.y(n[0]) - 12, "12개", "v", "middle") + txt(xs[12], g.y(n[12]) - 12, "138개", "v", "middle"));
 }
 
 // 2. 품질
 {
-  const v = ["v0.6.0 (45건)", "v0.7.0 (48건)", "v0.8.0 (48건)", "v1.0.3 (48건)", "v1.1.0 (48건)"];
-  const fp = [52.4, 65.2, 56.5, 56.5, 52.2];
-  const rc = [95.8, 100, 100, 100, 100];
+  const v = ["v0.6.0 (45건)", "v0.7.0", "v0.8.0", "v1.0.3", "v1.1.0", "v1.1.2"];
+  const fp = [52.4, 65.2, 56.5, 56.5, 52.2, 52.2];
+  const rc = [95.8, 100, 100, 100, 100, 100];
   const box = { l: 56, r: 530, t: 86, b: 300 };
   const g = yGrid(box, 100, [0, 25, 50, 75, 100], "%");
-  const xs = v.map((_, i) => box.l + 55 + (i * (box.r - box.l - 110)) / 4);
-  save("quality-by-version.svg", 680, 335, "버전별 오탐 감소율과 재현율", "직접 만든 예제 기준, 공식 평가 아님", g.body +
+  const xs = v.map((_, i) => box.l + 55 + (i * (box.r - box.l - 110)) / 5);
+  save("quality-by-version.svg", 680, 335, "버전별 오탐 감소율과 재현율", "직접 만든 예제 48건 기준 (v0.6.0만 45건), 공식 평가 아님", g.body +
     legend(20, 70, [["오탐 감소율", "--s1"], ["재현율", "--s2"]]) +
     `<line x1="${box.l}" x2="${box.r}" y1="${g.y(30)}" y2="${g.y(30)}" stroke="var(--muted)"/>` + txt(box.r + 8, g.y(30) + 4, "오탐 감소 목표 30%", "n") +
     line(xs, g.y, fp, "--s1", (i) => `${v[i]} 오탐 감소 ${fp[i]}%`) +
     line(xs, g.y, rc, "--s2", (i) => `${v[i]} 재현율 ${rc[i]}%`) +
     v.map((s, i) => txt(xs[i], box.b + 20, s, "tick", "middle")).join("") +
-    txt(xs[0], g.y(fp[0]) + 22, "52%", "v", "middle") + txt(xs[1], g.y(fp[1]) - 12, "65%", "v", "middle") + txt(xs[3], g.y(fp[3]) - 12, "57%", "v", "middle") + txt(xs[4], g.y(fp[4]) + 22, "52%", "v", "middle") +
-    txt(xs[0], g.y(rc[0]) + 22, "96%", "v", "middle") + txt(xs[4], g.y(rc[4]) - 12, "100%", "v", "middle"));
+    txt(xs[0], g.y(fp[0]) + 22, "52%", "v", "middle") + txt(xs[1], g.y(fp[1]) - 12, "65%", "v", "middle") + txt(xs[3], g.y(fp[3]) - 12, "57%", "v", "middle") + txt(xs[5], g.y(fp[5]) + 22, "52%", "v", "middle") +
+    txt(xs[0], g.y(rc[0]) + 22, "96%", "v", "middle") + txt(xs[5], g.y(rc[5]) - 12, "100%", "v", "middle"));
 }
 
 // 3. 판정 불가와 놓친 취약점
 {
-  const v = ["v0.6.0", "v0.7.0", "v0.8.0", "v1.0.3", "v1.1.0"];
-  const un = [1, 14, 1, 1, 0];
-  const miss = [1, 0, 0, 0, 0];
+  const v = ["v0.6.0", "v0.7.0", "v0.8.0", "v1.0.3", "v1.1.0", "v1.1.2"];
+  const un = [1, 14, 1, 1, 0, 0];
+  const miss = [1, 0, 0, 0, 0, 0];
   const box = { l: 56, r: 640, t: 86, b: 280 };
   const g = yGrid(box, 16, [0, 4, 8, 12, 16]);
   const W = 22;
   const bars = v.map((s, i) => {
-    const c = box.l + ((i + 0.5) * (box.r - box.l)) / 5;
+    const c = box.l + ((i + 0.5) * (box.r - box.l)) / 6;
     const a = c - W - 1, b = c + 1;
     return vbar(a, W, box.b, g.y(un[i]), "--s1", `${s} 판정 불가 ${un[i]}건`) + vbar(b, W, box.b, g.y(miss[i]), "--s2", `${s} 놓친 취약점 ${miss[i]}건`) +
       txt(a + W / 2, g.y(un[i]) - 6, un[i], "v", "middle") + txt(b + W / 2, g.y(miss[i]) - 6, miss[i], "v", "middle") +
@@ -128,14 +128,14 @@ function hbars(name, title, note, rows, max, unitOf) {
 }
 
 // 4. 단계별 시간
-hbars("time-by-step.svg", "단계별 처리 시간 (v1.1.0)", "RTX 2050 4GB 기준 건당 중앙값. 수정안과 질의응답은 v1.0.3 측정값", [
-  ["진짜 취약점 1건 (판정+설명)", 23.3], ["모델 올리기 (시작 때 1회)", 18], ["수정안 1건", 12.1], ["판정 1건 (500줄 측정 평균)", 7.6], ["질의응답 1건 (4회 중앙값)", 3.7],
+hbars("time-by-step.svg", "단계별 처리 시간 (v1.1.2)", "RTX 2050 4GB 기준 건당 중앙값. 수정안과 질의응답은 v1.0.3 측정값", [
+  ["진짜 취약점 1건 (판정+설명)", 19.1], ["모델 올리기 (시작 때 1회)", 18], ["수정안 1건", 12.1], ["판정 1건 (500줄 측정 평균)", 7.6], ["질의응답 1건 (4회 중앙값)", 3.7],
 ], 30, (v) => `${v}초`);
 
 // 5. CWE별 오탐 감소
-const cwe = [["CWE-22 경로 조작", 2, 2], ["CWE-79 XSS", 2, 2], ["CWE-89 SQL 인젝션", 4, 5], ["CWE-78 명령어 삽입", 1, 2], ["CWE-120 버퍼 오버플로", 1, 2],
+const cwe = [["CWE-22 경로 조작", 2, 2], ["CWE-79 XSS", 2, 2], ["CWE-89 SQL 인젝션", 4, 5], ["CWE-78 명령어 삽입", 2, 2], ["CWE-120 버퍼 오버플로", 0, 2],
   ["CWE-134 포맷 스트링", 1, 2], ["CWE-190 정수 오버플로", 1, 2], ["CWE-416 해제 후 사용", 0, 2], ["CWE-476 널 역참조", 0, 2], ["CWE-798 하드코딩 비밀", 0, 2]];
-hbars("false-positive-by-cwe.svg", "CWE별 오탐 감소 (v1.1.0)", "안전한 코드 중 오탐으로 걸러 낸 비율. CWE당 2~5건이라 참고용", cwe.map(([n, a, b]) => [n, (a / b) * 100]), 100,
+hbars("false-positive-by-cwe.svg", "CWE별 오탐 감소 (v1.1.2)", "안전한 코드 중 오탐으로 걸러 낸 비율. CWE당 2~5건이라 참고용", cwe.map(([n, a, b]) => [n, (a / b) * 100]), 100,
   (v, i) => `${cwe[i][1]}/${cwe[i][2]}건`);
 
 // 6. 모델 비교

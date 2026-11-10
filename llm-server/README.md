@@ -93,12 +93,4 @@ $env:MAVEN_OPTS = '-Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8'
 
 ### 버전 보기
 
-모든 버전은 Git 태그로 남아 있다. zip에는 `.git`이 없어 아래 명령은 저장소를 받은 경우에만 동작한다.
-
-```bash
-git tag -n1
-```
-
-```bash
-git checkout v0.1.0
-```
+버전별 변경은 [CHANGELOG.md](CHANGELOG.md)에 있다. 버전별 Git 태그(v0.1.0~v1.1.2)는 원래 개발 저장소 asdf1454/secureview-llm(비공개)에 있고, 이 저장소에는 v1.1.2 내용이 들어 있다.

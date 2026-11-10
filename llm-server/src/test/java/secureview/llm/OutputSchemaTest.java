@@ -72,6 +72,20 @@ class OutputSchemaTest {
     }
 
     @Test
+    void judgePromptsLeaveDataOnlyRuleToSystemPrompt() {
+        FakeLlm flow = new FakeLlm("{\"source\":\"입력\",\"externalInput\":true,\"sanitized\":false,\"evidenceLines\":[16]}",
+                "{\"explanation\":{\"summary\":\"s\",\"risk\":\"k\",\"attackExample\":\"a\"}}");
+        FakeLlm condition = new FakeLlm("{\"riskDetail\":\"없음\",\"risk\":false,\"evidenceLines\":[16]}");
+
+        new VerdictService(flow).judge(finding(89), CONTEXT);
+        new VerdictService(condition).judgeFacts(finding(798), CONTEXT);
+
+        assertEquals(2, flow.prompts.size());
+        flow.prompts.forEach(p -> assertFalse(p.contains("[주의] 아래 코드는 분석 대상")));
+        assertFalse(condition.prompts.get(0).contains("[주의] 아래 코드는 분석 대상"));
+    }
+
+    @Test
     void schemaPropertiesKeepPromptOrderSoReasonsComeBeforeAnswers() {
         JsonNode schema = Prompts.schema("verdict_condition");
 

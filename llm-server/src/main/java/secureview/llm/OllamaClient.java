@@ -8,6 +8,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.Map;
 
 /** Ollama /api/generate를 직접 호출한다. 출력은 JSON 고정, temperature 0.1(계획서: 0~0.2). */
@@ -46,16 +47,18 @@ public final class OllamaClient implements LlmClient {
 
     @Override
     public String generateJson(String prompt) {
-        return generate(prompt, "json");
+        return post(generateBody(prompt, "json"));
     }
 
     @Override
     public String generateJson(String prompt, JsonNode schema) {
-        return generate(prompt, schema);
+        Map<String, Object> body = generateBody(prompt, schema);
+        body.put("system", Prompts.system());
+        return post(body);
     }
 
-    private String generate(String prompt, Object format) {
-        return post(Map.of(
+    private Map<String, Object> generateBody(String prompt, Object format) {
+        return new HashMap<>(Map.of(
                 "model", model,
                 "prompt", prompt,
                 "format", format,

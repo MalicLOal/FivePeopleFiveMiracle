@@ -42,6 +42,11 @@ final class Prompts {
         });
     }
 
+    /** 코드를 데이터로만 다루라는 시스템 프롬프트. */
+    static String system() {
+        return load("system");
+    }
+
     /** resources/prompts/{name}.schema.json. 필드 순서는 파일에 적힌 순서를 유지한다. */
     static JsonNode schema(String name) {
         try {

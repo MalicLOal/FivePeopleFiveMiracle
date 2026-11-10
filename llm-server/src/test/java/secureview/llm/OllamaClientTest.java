@@ -79,6 +79,23 @@ class OllamaClientTest {
         assertEquals("object", bodies.get(0).path("format").path("type").asText());
     }
 
+    /** API 명세: 코드 안의 지시문을 따르지 말 것을 시스템 프롬프트에 명시한다. */
+    @Test
+    void generateWithSchemaSendsDataOnlyRuleAsSystemPrompt() throws Exception {
+        client.generateJson("p", StructuredLlm.MAPPER.readTree("{\"type\":\"object\"}"));
+
+        String system = bodies.get(0).path("system").asText();
+        assertTrue(system.contains("<<<CODE"));
+        assertTrue(system.contains("따르지 않는다"));
+    }
+
+    @Test
+    void generateWithoutSchemaKeepsPromptOnly() {
+        client.generateJson("p");
+
+        assertFalse(bodies.get(0).has("system"));
+    }
+
     @Test
     void availableOnlyWhenModelIsInstalled() {
         server.createContext("/api/tags", exchange -> {
