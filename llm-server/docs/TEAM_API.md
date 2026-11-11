@@ -22,6 +22,35 @@ PowerShell에서는 먼저 `$env:SR_INTERNAL_KEY = '비밀값'`을 실행하고,
 - 모든 요청에 `X-Internal-Key`가 필요하다. 없거나 틀리면 401 `UNAUTHORIZED`.
 - 에러는 명세의 `{"error","message"}` 형식이다: 400 `INVALID_INPUT`, 404 `NOT_FOUND`, 413 `FILE_TOO_LARGE`(본문 4MB 초과), 500 `INTERNAL_ERROR`.
 
+### 연결 확인 (웹 서버 담당용)
+
+LLM 서버를 켠 뒤 `llm-server` 폴더에서 아래 두 명령을 실행한다. PowerShell에서는 `curl` 대신 `curl.exe`를 쓴다.
+
+```bash
+curl -H "X-Internal-Key: 비밀값" http://127.0.0.1:8081/internal/health
+```
+
+```bash
+curl -H "X-Internal-Key: 비밀값" -H "Content-Type: application/json" --data-binary @examples/judge-request.json http://127.0.0.1:8081/internal/judge
+```
+
+- `examples/judge-request.json`은 형식 A 경고 1건과 `examples/UserDao.java` 전체를 담은 요청 예시다. 16번 줄은 진짜 취약점이라 `TRUE_POSITIVE`가 나와야 한다.
+- 응답은 측정 PC(RTX 2050)에서 약 20초 걸린다. 웹 서버의 호출 제한 시간은 명세대로 40초로 둔다.
+- 한글이 들어가므로 요청과 응답은 UTF-8로 주고받는다.
+
+### 웹 서버에 저장할 때의 대응 (backend의 `Finding`)
+
+| 형식 B | 저장 호출 |
+|---|---|
+| `function.name`, `startLine`, `endLine`, `code` | `finding.setFunction(name, startLine, endLine, code)` |
+| `llm.verdict` | `Verdict.valueOf(verdict)`. 값 세 가지가 backend의 `Verdict`와 같다 |
+| `llm.evidenceLines`, `explanation`, `attackExample`, `model` | `finding.setJudgement(verdict, evidenceLines, explanation, attackExample, model)` |
+| `llm.latencySec` | 저장할 칸 없음. 로그용 |
+
+- `attackExample`은 `null`일 수 있다 (오탐 추정, 판정 불가, 설명 지연).
+- 호출에 실패하거나 40초를 넘기면 명세대로 1회 재시도하고, 그래도 실패하면 그 경고를 `UNDECIDED`로 저장한다.
+- 경고는 한 건씩 차례로 보낸다. 심각도가 높은 것부터 보낸다.
+
 ### 명세에 없거나 명세와 다른 동작 (팀 확인 필요)
 
 | 항목 | 동작 | 이유 |
