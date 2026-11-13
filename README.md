@@ -1,4 +1,4 @@
-# FivePeopleFiveMiracle. — SecuReview
+# FivePeopleFiveMiracle — SecuReview
 
 컴퓨터를 좋아하는 모든 사람을 위한 사이트의 1단계, **SecuReview(코드 보안 검사)**.
 Java 코드를 올리면 정적 분석(SpotBugs + FindSecBugs)으로 의심 지점을 찾고,
@@ -58,6 +58,8 @@ curl.exe -c cj.txt -b cj.txt -H "X-XSRF-TOKEN: <토큰>" -H "Content-Type: appli
 ```
 
 ## 협업 규칙
+
+**처음이면 [CONTRIBUTING.md](CONTRIBUTING.md)부터 읽기** (clone, 브랜치, 커밋, PR, 충돌 해결까지 IntelliJ 기준으로 정리)
 
 - 각자 자기 폴더에서 작업하고, `main`에 바로 올리지 말고 브랜치 → PR
 - API 모양을 바꾸려면 명세 문서 먼저 고치고 팀에 공지
