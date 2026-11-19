@@ -16,3 +16,7 @@
 | 에러 응답 | `common/ErrorCode.java`, `common/GlobalExceptionHandler.java` |
 | DB 테이블 | `user/User.java`, `analysis/Analysis.java`, `analysis/Finding.java` |
 | 작업 큐 입구 | `analysis/pipeline/AnalysisPipeline.java` (지금은 가짜: `MockAnalysisPipeline.java`) |
+
+## GitHub Hunk Code Review 설계
+
+- [Hunk 단위 GitHub Code Review 재설계안](HUNK_CODE_REVIEW_DESIGN.md)
