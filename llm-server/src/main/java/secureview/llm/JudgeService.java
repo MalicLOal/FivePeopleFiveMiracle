@@ -49,7 +49,10 @@ public final class JudgeService {
         Finding finding = request.finding().toFinding();
         CodeContext context = extractor.extract(finding, request.sourceCode());
 
-        Verdict verdict = within(started, () -> verdicts.judgeFacts(finding, context))
+        // 위험한 호출의 인자가 공격자가 바꿀 수 없는 값뿐인 것을 코드로 계산할 수 있으면 LLM에 묻지 않는다 (ConstantArgs 참고)
+        Verdict verdict = ConstantArgs.isConstant(request.sourceCode(), finding.startLine(), finding.cwe())
+                ? constantArgs(finding)
+                : within(started, () -> verdicts.judgeFacts(finding, context))
                 .orElseGet(() -> Verdict.undetermined(
                         "제한 시간(" + limit.toSeconds() + "초) 안에 LLM 판정을 끝내지 못했습니다."));
         if (verdict.result() == Verdict.Result.TRUE_POSITIVE) {
@@ -63,6 +66,12 @@ public final class JudgeService {
                         context.startLine(), context.endLine(), String.join("\n", context.lines())),
                 new JudgeResponse.Llm(verdictName(verdict), evidence(verdict, finding, context),
                         explanation(verdict), attackExample(verdict), model, secondsSince(started)));
+    }
+
+    static Verdict constantArgs(Finding finding) {
+        String why = "위험한 호출에 들어가는 값이 상수로만 만들어져 공격자가 바꿀 수 없습니다. (LLM 없이 코드로 계산한 판정)";
+        return new Verdict(Verdict.Result.LIKELY_FALSE_POSITIVE, 1.0, List.of(finding.startLine()), why,
+                new Verdict.Explanation("오탐으로 추정됩니다.", why, ""));
     }
 
     private Optional<Verdict> within(long started, Callable<Verdict> call) {
@@ -86,7 +95,7 @@ public final class JudgeService {
     }
 
     /** 내부 값 UNDETERMINED를 명세 값 UNDECIDED로 바꾼다. */
-    private static String verdictName(Verdict verdict) {
+    static String verdictName(Verdict verdict) {
         return verdict.result() == Verdict.Result.UNDETERMINED ? "UNDECIDED" : verdict.result().name();
     }
 
@@ -99,7 +108,7 @@ public final class JudgeService {
         return inFunction.isEmpty() && decided ? List.of(finding.startLine()) : inFunction;
     }
 
-    private static String explanation(Verdict verdict) {
+    static String explanation(Verdict verdict) {
         return switch (verdict.result()) {
             case TRUE_POSITIVE -> verdict.explanation() == null
                     ? verdict.reason() + " (자세한 설명은 시간 제한 또는 생성 실패로 만들지 못했습니다.)"
