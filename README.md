@@ -24,7 +24,7 @@ Pull Request (opened / synchronize / reopened / ready_for_review)
 
 | 폴더 | 내용 | 담당 | 상태 |
 | --- | --- | --- | --- |
-| `.github/` | GitHub Action 워크플로와 Hunk 추출·댓글 게시 코드 | 미정 | 아직 없음 (설계 Phase 1, 4) |
+| `.github/` | GitHub Action 워크플로와 Hunk 추출·댓글 게시 코드 | 강민재 | 데모 동작, 가짜 검토기 (설계 Phase 1, 4 / PR #7) |
 | `llm-server/` | LLM 서버. `/internal/judge` 동작, Hunk 검토 API `/internal/review-hunk` 추가 예정 | 유환민 | 진행 중 (설계 Phase 2) |
 | `analysis-server/` | 정적 분석 (SpotBugs + FindSecBugs) | 정성훈, 김회승 | 진행 중 (설계 Phase 3) |
 | `verify/` | 재검증 모듈 (S7) | 채무진 | 아직 없음 |
