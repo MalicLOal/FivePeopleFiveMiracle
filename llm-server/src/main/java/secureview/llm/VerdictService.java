@@ -2,6 +2,7 @@ package secureview.llm;
 
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * S5 LLM 판정·설명.
@@ -73,10 +74,15 @@ public final class VerdictService {
         try {
             return llm.ask(prompt, Prompts.schema(condition ? "verdict_condition" : "verdict"), Response.class,
                             r -> problemOf(r, condition, context))
-                    .map(r -> toVerdict(r, condition))
+                    .map(r -> {
+                        String wrong = finding.cwe() == 89 ? wrongSqlSanitization(r, context) : null;
+                        return wrong != null ? Verdict.undetermined(wrong) : toVerdict(r, condition);
+                    })
                     .orElseGet(() -> Verdict.undetermined("LLM 응답이 형식·근거 검사를 통과하지 못함"));
         } catch (LlmUnavailableException e) {
             return Verdict.undetermined("Ollama 서버에 연결하지 못해 LLM 검토를 하지 못했습니다. 실행 여부를 확인하세요.");
+        } catch (LlmRateLimitException e) {
+            return Verdict.undetermined("LLM API 사용 한도에 걸려 검토하지 못했습니다. 잠시 후 다시 실행하거나 요금제를 확인하세요.");
         }
     }
 
@@ -96,7 +102,7 @@ public final class VerdictService {
                     .map(e -> new Verdict(verdict.result(), verdict.confidence(), verdict.evidenceLines(),
                             e.reason() == null ? verdict.reason() : e.reason(), e.explanation()))
                     .orElse(verdict);
-        } catch (LlmUnavailableException e) {
+        } catch (LlmUnavailableException | LlmRateLimitException e) {
             return verdict;
         }
     }
@@ -145,6 +151,31 @@ public final class VerdictService {
         return condition
                 ? "주어진 코드만으로는 취약점 조건을 판단할 수 없습니다. (" + r.riskDetail() + ")"
                 : "주어진 코드만으로는 외부 입력이 들어오는지, 안전하게 처리되는지 판단할 수 없습니다. (" + r.source() + ")";
+    }
+
+    /** SQL 문자열 상수 뒤에 변수를 이어 붙이는 코드. 예: "... PASSWORD='" + param */
+    private static final Pattern SQL_CONCAT =
+            Pattern.compile("(?i)\"[^\"]*\\b(select|insert|update|delete|where)\\b[^\"]*\"\\s*\\+\\s*[A-Za-z_]");
+
+    /**
+     * SQL 인젝션에서 LLM이 "안전하게 처리된다"고 댄 근거가 SQL에 맞지 않으면 이유를, 맞으면 null을 돌려준다.
+     * OWASP Benchmark에서 진짜 취약점을 오탐으로 지운 3건이 모두 이 경우였다:
+     * HTML 인코딩을 SQL 처리로 착각했고, 쿼리에 ?가 있지만 입력을 문자열로 이어 붙인 코드를 바인딩으로 착각했다.
+     * 확실하지 않으므로 진짜 취약점이 아니라 판정 불가로 돌려 경고를 남긴다.
+     */
+    static String wrongSqlSanitization(Response r, CodeContext context) {
+        if (!Boolean.TRUE.equals(r.externalInput()) || !Boolean.TRUE.equals(r.sanitized()) || r.sanitization() == null) {
+            return null;
+        }
+        String how = r.sanitization().toLowerCase();
+        if (how.contains("html")) {
+            return "HTML 인코딩은 SQL 인젝션을 막지 못해 오탐으로 볼 수 없습니다. (" + r.sanitization() + ")";
+        }
+        boolean binding = how.contains("prepared") || how.contains("setstring") || how.contains("바인딩") || how.contains("?");
+        if (binding && context.lines().stream().anyMatch(l -> SQL_CONCAT.matcher(l).find())) {
+            return "쿼리 문자열에 변수를 이어 붙이므로 바인딩만으로는 안전하지 않습니다. (" + r.sanitization() + ")";
+        }
+        return null;
     }
 
     static Verdict.Result decide(Response r, boolean condition) {

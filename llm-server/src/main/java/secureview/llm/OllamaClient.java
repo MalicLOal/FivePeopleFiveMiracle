@@ -16,8 +16,8 @@ public final class OllamaClient implements LlmClient {
 
     public static final String DEFAULT_MODEL = "qwen2.5-coder:7b";
 
-    /** 작업 사이에 모델이 내려가지 않게 하는 시간. Ollama 기본값 5분이면 다음 작업이 다시 로딩을 기다린다. */
-    static final String KEEP_ALIVE = "30m";
+    /** 작업 사이에 모델이 내려가지 않게 하는 시간. 내려가면 다음 판정이 모델 올리기를 기다리다 30초 제한에 걸린다. */
+    static final String KEEP_ALIVE = "24h";
     /**
      * 입력 한도(토큰). 넘치면 Ollama가 프롬프트를 경고 없이 잘라 버린다. 기본값 4096에서는 긴 150줄 함수(5577토큰)가 2050토큰으로 잘렸다.
      * 값이 바뀌면 모델을 다시 올리므로 모든 요청에 같은 값을 쓴다.
