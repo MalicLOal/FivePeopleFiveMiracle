@@ -15,6 +15,7 @@ import secureview.action.github.FakeGitHubClient;
 import secureview.action.github.GitHubApiClient;
 import secureview.action.github.GitHubClient;
 import secureview.action.review.FakeReviewer;
+import secureview.action.review.LlmServerReviewer;
 import secureview.action.review.Reviewer;
 
 /**
@@ -154,8 +155,12 @@ public final class Main {
         if (name.equals("fake")) {
             return new FakeReviewer();
         }
-        // 외부 AI API 검토기는 Reviewer 인터페이스를 구현해서 여기에 추가한다
-        throw new IllegalArgumentException("아직 없는 검토기: " + name + " (지금은 fake만 가능)");
+        if (name.equals("llm-server")) {
+            // 팀 LLM 서버의 /internal/review-hunk. 키는 저장소 Secrets에서 env로 받는다
+            return new LlmServerReviewer(System.getenv("SR_LLM_URL"), System.getenv("SR_INTERNAL_KEY"));
+        }
+        // 다른 검토기(외부 AI API 등)는 Reviewer 인터페이스를 구현해서 여기에 추가한다
+        throw new IllegalArgumentException("아직 없는 검토기: " + name + " (fake, llm-server 중 하나)");
     }
 
     private static String requireEnv(String name) {

@@ -44,6 +44,16 @@ class HunkFilterTest {
     }
 
     @Test
+    void SecuReview_자기_폴더는_건너뛴다() {
+        String demo = ".github/scripts/securereview/demo/head/src/main/java/example/UserDao.java";
+        HunkFilter.Result r = new HunkFilter(HunkFilter.Limits.defaults())
+                .filter(List.of(file(demo, hunk(demo, 1, "String sql = \"a\" + x;"))));
+
+        assertTrue(r.selected().isEmpty());
+        assertEquals("SecuReview 자기 코드·데모 예제", reasonOf(r, demo));
+    }
+
+    @Test
     void 삭제만_있거나_주석만_바뀐_Hunk는_건너뛴다() {
         Hunk deletion = new Hunk("d", "A.java", "@@ -1 +0,0 @@", 1, 1, 0, 0, List.of(), 1, "-x");
         Hunk comment = hunk("A.java", 5, "// 설명 고침", "   * javadoc", "");

@@ -11,7 +11,7 @@ PR이 열리면 바뀐 Java 코드를 Hunk(변경 덩어리) 단위로 나눠 �
 PR 이벤트 → .github/workflows/securereview.yml
   1. Diff 받기                     GitHubClient.pullRequestDiff
   2. 파일·Hunk로 나누기             DiffParser (새 파일 기준 줄 번호 계산)
-  3. 검토할 Hunk 고르기             HunkFilter (Java만, 삭제만/주석만 제외, 한도 20파일·20Hunk)
+  3. 검토할 Hunk 고르기             HunkFilter (Java만, 삭제만/주석만·이 폴더 제외, 한도 20파일·20Hunk)
   4. Hunk마다 검토                  Reviewer  ← 외부 AI 검토기가 들어갈 자리
   5. 결과 검사·분류                 ResultValidator (인라인 / 위치 확인 필요 / 오탐 / 판정 불가)
   6. Hunk마다 댓글 하나 게시 (중복 제외)   ReviewRunner.postInline
@@ -34,7 +34,7 @@ PR 이벤트 → .github/workflows/securereview.yml
 
 ```powershell
 cd .github/scripts/securereview
-.\gradlew.bat test                 # 테스트 25개
+.\gradlew.bat test                 # 테스트 31개
 .\gradlew.bat run --args="demo"    # 가짜 PR로 전체 흐름 시험
 ```
 
@@ -62,7 +62,24 @@ cd .github/scripts/securereview
 
 가짜 검토기 시험용 표시(`SR_FAKE_FAIL`, `SR_FAKE_OUTSIDE`, `SR_FAKE_FP`, `SR_FAKE_SLOW`)는 `FakeReviewer.java` 주석에 설명이 있다.
 
-## 진짜 검토기를 끼우는 방법 (외부 AI API)
+## 팀 LLM 서버로 검토하기 (`llm-server` 검토기)
+
+`LlmServerReviewer`가 LLM 서버의 `POST /internal/review-hunk`를 부른다 (설계 문서 6절 형식 + `fix`).
+LLM 서버 쪽 API가 준비되면 다음만 하면 된다.
+
+1. 저장소 Settings → Secrets and variables → Actions에 `SR_LLM_URL`(예: `http://서버주소:8081`), `SR_INTERNAL_KEY` 추가
+2. 워크플로에서 `SR_REVIEWER: llm-server`로 바꾸고, `SR_LLM_URL`·`SR_INTERNAL_KEY` 줄의 주석을 푼다
+
+| 상황 | 동작 |
+|---|---|
+| 200 + 올바른 JSON | 결과를 그대로 검사·분류 |
+| 400/401/503 등 | 그 Hunk만 검토 실패. 요약에는 `error: message`만 보인다 (응답 전체를 싣지 않음) |
+| 85초 안에 답 없음 | 그 Hunk만 검토 실패 ("답하지 않았어요") |
+| `findings`가 배열이 아님 | 그 Hunk만 검토 실패 |
+
+> GitHub Actions는 클라우드에서 돈다. 팀 GPU PC의 LLM 서버에 닿으려면 공개 주소·터널·self-hosted runner 중 하나가 필요하다 (팀 결정 필요).
+
+## 다른 검토기를 끼우는 방법 (외부 AI API 등)
 
 1. `review/Reviewer`를 구현한다. 입력은 `HunkReviewRequest`(Hunk, 추가된 줄과 줄 번호, 파일 전체), 출력은 `HunkReviewResponse`
 2. `Main.chooseReviewer`에 이름을 추가한다

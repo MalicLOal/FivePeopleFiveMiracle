@@ -30,6 +30,9 @@ public final class HunkFilter {
     private static final Pattern GENERATED =
             Pattern.compile("(^|/)(build|target|generated|generated-sources)/");
 
+    /** SecuReview 자기 코드와 일부러 취약하게 만든 데모 예제. 검토하면 한도만 잡아먹는다 */
+    private static final String SELF_DIR = ".github/scripts/securereview/";
+
     private final Limits limits;
 
     public HunkFilter(Limits limits) {
@@ -90,6 +93,9 @@ public final class HunkFilter {
         }
         if (!f.path().endsWith(".java")) {
             return "Java 파일이 아님 (지금은 Java만 검토)";
+        }
+        if (f.path().startsWith(SELF_DIR)) {
+            return "SecuReview 자기 코드·데모 예제";
         }
         if (GENERATED.matcher(f.path()).find()) {
             return "빌드·생성된 파일";
