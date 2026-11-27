@@ -27,3 +27,7 @@ application-secret.yml
 # GitHub Action (securereview)
 .github/scripts/securereview/build/
 .github/scripts/securereview/.gradle/
+
+# VS Code Java 확장(Eclipse 컴파일러)이 만드는 결과물
+**/bin/main/
+**/bin/test/

@@ -28,7 +28,7 @@ public final class FakeGitHubClient implements GitHubClient {
 
     /** true면 쓰기 요청을 403으로 거절 (포크 PR 흉내) */
     public boolean denyWrites;
-    /** "경로:줄"이 들어 있는 리뷰는 422로 거절 (GitHub가 그 줄에 댓글을 못 다는 경우 흉내) */
+    /** 댓글 범위에 "경로:줄"이 들어 있는 리뷰는 422로 거절 (GitHub가 그 줄에 댓글을 못 다는 경우 흉내) */
     public final Set<String> rejectedLines = new HashSet<>();
 
     public FakeGitHubClient(String diff, Consumer<String> log) {
@@ -56,9 +56,11 @@ public final class FakeGitHubClient implements GitHubClient {
     public void createReview(String commitId, String body, List<InlineComment> comments) throws GitHubException {
         checkWrite("POST /pulls/1/reviews");
         for (InlineComment c : comments) {
-            if (rejectedLines.contains(c.path() + ":" + c.line())) {
-                throw new GitHubException(422, "Unprocessable Entity: " + c.path() + ":" + c.line()
-                        + " 줄은 이 PR의 Diff에 없습니다");
+            for (int l = c.startLine(); l <= c.line(); l++) {
+                if (rejectedLines.contains(c.path() + ":" + l)) {
+                    throw new GitHubException(422, "Unprocessable Entity: " + c.path() + ":" + l
+                            + " 줄은 이 PR의 Diff에 없습니다");
+                }
             }
         }
         reviews.add(new PostedReview(commitId, body, List.copyOf(comments)));

@@ -3,6 +3,7 @@ package secureview.action;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,6 +28,7 @@ import secureview.action.review.ResultValidator;
 import secureview.action.review.ResultValidator.Bucket;
 import secureview.action.review.ResultValidator.Placed;
 import secureview.action.review.ReviewException;
+import secureview.action.review.ReviewFinding;
 import secureview.action.review.Reviewer;
 
 /**
@@ -140,6 +142,7 @@ public final class ReviewRunner {
         }
 
         report.reviewedHunks++;
+        report.sourceByHunk.put(hunk.id(), source.get());
         Map<Bucket, List<Placed>> sorted = validator.classify(hunk, res);
         report.inline.addAll(sorted.get(Bucket.INLINE));
         report.unplaced.addAll(sorted.get(Bucket.UNPLACED));
@@ -147,55 +150,69 @@ public final class ReviewRunner {
         report.undecided.addAll(sorted.get(Bucket.UNDECIDED));
     }
 
+    /** Hunk 하나에 다는 댓글 하나와 거기 담긴 결과들 */
+    private record HunkPost(Hunk hunk, List<Placed> items, InlineComment comment) {
+    }
+
+    /**
+     * 인라인 댓글은 Hunk 하나에 하나만 단다. 범위는 그 Hunk의 첫 추가 줄 ~ 마지막 추가 줄이라
+     * GitHub 화면에서는 변경 덩어리가 강조되고 그 바로 아래에 댓글이 붙는다.
+     */
     private void postInline(PullRequest pr, ReviewReport report) throws GitHubException {
         if (report.inline.isEmpty()) {
             return;
         }
         Set<String> existing = CommentFormatter.extractFindingKeys(gh.reviewCommentBodies());
-        List<Placed> toPost = new ArrayList<>();
+        Map<String, List<Placed>> byHunk = new LinkedHashMap<>();
         for (Placed p : report.inline) {
             if (existing.contains(CommentFormatter.findingKey(p.finding().id(), pr.headSha()))) {
                 report.duplicateInline++;
             } else {
-                toPost.add(p);
+                byHunk.computeIfAbsent(p.hunk().id(), k -> new ArrayList<>()).add(p);
             }
         }
-        if (toPost.isEmpty()) {
+        if (byHunk.isEmpty()) {
             log.accept("새로 달 인라인 댓글 없음 (중복 " + report.duplicateInline + "건)");
             return;
         }
 
-        String body = "SecuReview가 취약점 의심 " + toPost.size() + "건을 찾았습니다. "
-                + "전체 요약은 PR 대화 탭의 SecuReview 댓글을 보세요.";
+        List<HunkPost> posts = new ArrayList<>();
+        int findingCount = 0;
+        for (List<Placed> items : byHunk.values()) {
+            Hunk hunk = items.get(0).hunk();
+            int start = hunk.addedLines().get(0).line();
+            int end = hunk.addedLines().get(hunk.addedLines().size() - 1).line();
+            List<ReviewFinding> findings = items.stream().map(Placed::finding).toList();
+            String body = CommentFormatter.hunkBody(findings, report.sourceByHunk.get(hunk.id()), start, end, pr.headSha());
+            posts.add(new HunkPost(hunk, items, new InlineComment(hunk.filePath(), start, end, body)));
+            findingCount += items.size();
+        }
+
+        String reviewBody = "SecuReview가 변경 덩어리 " + posts.size() + "곳에서 보안 문제 " + findingCount + "건을 찾았어요. "
+                + "각 댓글에 고친 코드가 들어 있어요. 전체 요약과 공부할 거리는 PR 대화 탭의 SecuReview 댓글을 보세요.";
         try {
-            gh.createReview(pr.headSha(), body, toComments(toPost, pr.headSha()));
-            report.postedInline = toPost.size();
+            gh.createReview(pr.headSha(), reviewBody, posts.stream().map(HunkPost::comment).toList());
+            report.postedInline = findingCount;
+            report.postedComments = posts.size();
         } catch (GitHubException e) {
             if (e.permissionDenied()) {
-                report.postingError = "권한이 없습니다 (HTTP " + e.status() + "). 포크에서 온 PR이면 GITHUB_TOKEN이 읽기 전용입니다.";
+                report.postingError = "권한이 없어요 (HTTP " + e.status() + "). 포크에서 온 PR이면 GITHUB_TOKEN이 읽기 전용이에요.";
                 log.accept("오류: " + report.postingError + " / " + e.getMessage());
                 return;
             }
-            // 한 줄이라도 GitHub가 거절하면 리뷰 전체가 실패한다. 하나씩 다시 달고, 안 되는 것만 요약으로 옮긴다.
+            // 댓글 하나라도 GitHub가 거절하면 리뷰 전체가 실패한다. 하나씩 다시 달고, 안 되는 것만 요약으로 옮긴다.
             log.accept("경고: 리뷰 한 번에 게시 실패 (" + e.getMessage() + "). 하나씩 다시 시도합니다");
-            for (Placed p : toPost) {
+            for (HunkPost post : posts) {
                 try {
-                    gh.createReview(pr.headSha(), body, toComments(List.of(p), pr.headSha()));
-                    report.postedInline++;
+                    gh.createReview(pr.headSha(), reviewBody, List.of(post.comment()));
+                    report.postedInline += post.items().size();
+                    report.postedComments++;
                 } catch (GitHubException single) {
-                    report.inline.remove(p);
-                    report.unplaced.add(p);
-                    log.accept("경고: " + p.hunk().filePath() + ":" + p.finding().line() + " 댓글 실패 → 요약으로 이동");
+                    report.inline.removeAll(post.items());
+                    report.unplaced.addAll(post.items());
+                    log.accept("경고: " + post.hunk().location() + " 댓글 실패 → 요약으로 이동");
                 }
             }
         }
-    }
-
-    private static List<InlineComment> toComments(List<Placed> items, String headSha) {
-        List<InlineComment> out = new ArrayList<>();
-        for (Placed p : items) {
-            out.add(new InlineComment(p.hunk().filePath(), p.finding().line(), CommentFormatter.inlineBody(p, headSha)));
-        }
-        return out;
     }
 }

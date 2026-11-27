@@ -54,12 +54,15 @@ class ReviewRunnerTest {
         assertEquals(1, r.failed.size(), "SR_FAKE_FAIL Hunk");
         assertTrue(r.failed.get(0).reason().contains("SR_FAKE_FAIL"));
 
-        // 인라인: UserDao SQL 이어 붙이기(34번 줄), CommandRunner exec(12번 줄)
+        // 인라인: UserDao SQL 이어 붙이기(34번 줄), CommandRunner exec(12번 줄). Hunk마다 댓글 하나
         assertEquals(2, r.inline.size());
         assertEquals(2, r.postedInline);
+        assertEquals(2, r.postedComments);
         List<InlineComment> posted = gh.reviews().get(0).comments();
-        assertTrue(posted.stream().anyMatch(c -> c.path().endsWith("UserDao.java") && c.line() == 34));
-        assertTrue(posted.stream().anyMatch(c -> c.path().endsWith("CommandRunner.java") && c.line() == 12));
+        // 댓글 범위 = 그 Hunk의 첫 추가 줄 ~ 마지막 추가 줄
+        assertTrue(posted.stream().anyMatch(c -> c.path().endsWith("UserDao.java") && c.startLine() == 31 && c.line() == 36));
+        assertTrue(posted.stream().anyMatch(c -> c.path().endsWith("CommandRunner.java") && c.startLine() == 1 && c.line() == 22));
+        assertTrue(posted.stream().allMatch(c -> c.covers(34) || c.covers(12)));
         assertTrue(posted.stream().allMatch(c -> c.body().contains("<!-- securereview-id: ")));
         assertEquals("head1234567", gh.reviews().get(0).commitId());
 
@@ -88,7 +91,7 @@ class ReviewRunnerTest {
         String last = history.get(6);
         assertTrue(last.contains("검토 완료 (일부 문제 있음)"), last);
         assertTrue(last.contains("취약점 의심 3건"), last);
-        assertTrue(last.contains("안전하다는 뜻이 아닙니다"), last);
+        assertTrue(last.contains("안전하다는 뜻이 아니에요"), last);
         assertTrue(last.contains(CommentFormatter.STATUS_MARKER));
     }
 
@@ -146,6 +149,55 @@ class ReviewRunnerTest {
         assertEquals(1, r.failed.size());
         assertTrue(r.failed.get(0).reason().startsWith("시간 초과"));
         assertEquals(0, r.reviewedHunks);
+    }
+
+    @Test
+    void Hunk_댓글에_고친_코드와_한_번에_적용하기가_들어간다() {
+        run();
+        List<InlineComment> posted = gh.reviews().get(0).comments();
+        InlineComment dao = posted.stream().filter(c -> c.path().endsWith("UserDao.java")).findFirst().orElseThrow();
+        String body = dao.body();
+
+        // 초급자용 설명 순서
+        assertTrue(body.contains("**무엇이 문제인가요?**"), body);
+        assertTrue(body.contains("💡 **SQL 삽입 (SQL Injection)**"), body);
+        assertTrue(body.contains("**어떻게 고치나요?**"), body);
+        // 바뀌는 줄만 보여 주는 diff
+        assertTrue(body.contains("```diff\n-        String sql = \"SELECT * FROM users WHERE name = '\" + name + \"'\";"), body);
+        assertTrue(body.contains("+        ps.setString(1, name);"), body);
+        // suggestion은 댓글 범위(31~36) 전체를 다시 쓴다: 6줄 → 고친 3줄이 2줄을 대신해 7줄
+        int s = body.indexOf("```suggestion\n");
+        assertTrue(s >= 0, body);
+        String suggestion = body.substring(s + "```suggestion\n".length(), body.indexOf("\n```", s + 1));
+        assertEquals(String.join("\n",
+                "",
+                "    // 이름으로 사용자 찾기 (새 기능)",
+                "    public ResultSet findByName(String name) throws SQLException {",
+                "        PreparedStatement ps = connection.prepareStatement(\"SELECT * FROM users WHERE name = ?\");",
+                "        ps.setString(1, name);",
+                "        return ps.executeQuery();",
+                "    }"), suggestion);
+
+        InlineComment cmd = posted.stream().filter(c -> c.path().endsWith("CommandRunner.java")).findFirst().orElseThrow();
+        assertTrue(cmd.body().contains("new ProcessBuilder(\"zip\", \"archive.zip\", fileName).start();"), cmd.body());
+        assertTrue(cmd.body().contains("```suggestion\n"), cmd.body());
+    }
+
+    @Test
+    void 요약_끝에_공부할_것과_앞으로의_방향이_나온다() {
+        run();
+        String last = gh.statusHistory().get(gh.statusHistory().size() - 1);
+
+        int learn = last.indexOf("### 📚 이번 PR로 공부하면 좋은 것");
+        int habit = last.indexOf("### 🧭 앞으로 이렇게 해 보세요");
+        assertTrue(learn > 0 && habit > learn, last);
+        assertTrue(last.indexOf("<details><summary>건너뛴 변경") < learn, "공부거리는 요약의 맨 마지막에");
+        // CWE-89: 줄 댓글 1 + 위치 확인 필요 1 = 2건이라 맨 앞
+        assertTrue(last.contains("#### SQL 삽입 (SQL Injection) · `CWE-89` · 이번 PR에서 2건"), last);
+        assertTrue(last.indexOf("CWE-89` · 이번 PR") < last.indexOf("CWE-78` · 이번 PR"), last);
+        assertTrue(last.contains("CWE-798` · 이번 PR에서 1건"), "판정 불가도 공부거리에는 넣는다");
+        assertTrue(last.contains("cheatsheetseries.owasp.org"), last);
+        assertTrue(last.contains("PreparedStatement`와 `?`로 쓰는 습관"), last);
     }
 
     @Test

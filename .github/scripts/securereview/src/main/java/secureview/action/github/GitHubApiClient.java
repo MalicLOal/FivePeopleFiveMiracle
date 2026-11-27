@@ -60,7 +60,11 @@ public final class GitHubApiClient implements GitHubClient {
         root.put("body", body);
         ArrayNode arr = root.putArray("comments");
         for (InlineComment c : comments) {
-            arr.addObject().put("path", c.path()).put("line", c.line()).put("side", "RIGHT").put("body", c.body());
+            ObjectNode o = arr.addObject().put("path", c.path());
+            if (c.multiLine()) {
+                o.put("start_line", c.startLine()).put("start_side", "RIGHT");
+            }
+            o.put("line", c.line()).put("side", "RIGHT").put("body", c.body());
         }
         sendJson("POST", "/pulls/" + prNumber + "/reviews", root);
     }

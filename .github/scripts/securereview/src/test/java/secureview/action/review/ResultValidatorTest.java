@@ -16,7 +16,7 @@ class ResultValidatorTest {
             List.of(new AddedLine(11, "bad();")), 0, " a\n+bad();\n b");
 
     private static ReviewFinding finding(int line, String verdict) {
-        return new ReviewFinding("f" + line + verdict, "CWE-89", "HIGH", line, line, "t", verdict, 0.9, "e", List.of(line), "s");
+        return new ReviewFinding("f" + line + verdict, "CWE-89", "HIGH", line, line, "t", verdict, 0.9, "e", List.of(line), "s", null);
     }
 
     @Test

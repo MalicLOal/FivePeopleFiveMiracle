@@ -76,7 +76,8 @@ public final class Main {
 
     private static void printReport(ReviewReport r) {
         OUT.println("--- 결과: Hunk " + r.reviewedHunks + "/" + r.totalHunks + " 검토"
-                + " | 줄 댓글 " + r.inline.size() + " (새로 게시 " + r.postedInline + ", 중복 " + r.duplicateInline + ")"
+                + " | 댓글 단 취약점 " + r.inline.size() + " (새로 게시 " + r.postedInline + "건/댓글 " + r.postedComments
+                + "개, 중복 " + r.duplicateInline + ")"
                 + " | 위치 확인 필요 " + r.unplaced.size()
                 + " | 판정 불가 " + r.undecided.size()
                 + " | 오탐 추정 " + r.falsePositive.size()
@@ -99,7 +100,8 @@ public final class Main {
         for (FakeGitHubClient.PostedReview r : gh.reviews()) {
             inline.append("# 리뷰 (커밋 ").append(r.commitId()).append(")\n\n").append(r.body()).append("\n\n");
             for (var c : r.comments()) {
-                inline.append("## `").append(c.path()).append("` ").append(c.line()).append("번 줄\n\n")
+                String where = c.multiLine() ? c.startLine() + "~" + c.line() + "번 줄" : c.line() + "번 줄";
+                inline.append("## `").append(c.path()).append("` ").append(where).append(" (변경 덩어리 댓글)\n\n")
                         .append(c.body()).append("\n\n");
             }
             inline.append("---\n\n");

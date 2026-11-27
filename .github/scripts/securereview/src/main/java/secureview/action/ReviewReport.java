@@ -2,7 +2,9 @@ package secureview.action;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import secureview.action.diff.Hunk;
 import secureview.action.diff.HunkFilter;
 import secureview.action.review.ResultValidator.Placed;
@@ -25,8 +27,13 @@ public final class ReviewReport {
     public final List<FailedHunk> failed = new ArrayList<>();
     public final List<HunkFilter.Skipped> skipped = new ArrayList<>();
 
-    /** 이번 실행에서 새로 단 인라인 댓글 수 */
+    /** Hunk id → 검토할 때 읽은 head 파일 전체. 고친 코드(suggestion)를 만들 때 쓴다 */
+    public final Map<String, String> sourceByHunk = new HashMap<>();
+
+    /** 이번 실행에서 새로 댓글에 넣은 취약점 수 */
     public int postedInline;
+    /** 이번 실행에서 새로 단 Hunk 댓글 수 (Hunk 하나에 댓글 하나) */
+    public int postedComments;
     /** 이미 같은 댓글이 있어서 건너뛴 수 */
     public int duplicateInline;
     /** 인라인 댓글 게시 자체가 실패한 이유 (권한 부족 등) */
