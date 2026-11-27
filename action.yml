@@ -1,0 +1,25 @@
+name: SecuReview
+author: FivePeopleFiveMiracle
+description: Run the SecuReview Java pull request review prototype.
+branding:
+  icon: shield
+  color: blue
+inputs:
+  github-token:
+    description: GitHub token with contents:read, pull-requests:write, and issues:write permissions.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Set up Java
+      uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '17'
+    - name: Run SecuReview
+      shell: bash
+      working-directory: ${{ github.action_path }}/.github/scripts/securereview
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        SR_REVIEWER: fake
+      run: ./gradlew --no-daemon --quiet run --args="github"

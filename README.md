@@ -5,6 +5,36 @@ Pull Request가 열리면 GitHub Action이 바뀐 코드만 Hunk(변경 덩어�
 정적 분석(SpotBugs + FindSecBugs)과 팀 서버의 LLM(Ollama + Qwen2.5-Coder)으로 검토한 뒤
 진짜 취약점으로 판정된 줄에 PR 인라인 댓글을 단다.
 
+## GitHub Action 진입점 (프로토타입)
+
+저장소 루트의 [`action.yml`](action.yml)은 현재 리뷰 실행기를 호출하는 composite Action이다.
+아래 예시처럼 PR 워크플로에서 사용할 수 있다.
+
+```yaml
+name: SecuReview
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  review:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: OWNER/REPOSITORY@<release-tag>
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+```
+
+**현재 진입점은 가짜 검토기를 실행하는 프로토타입이다. 실제 정적 분석이나 LLM 검토를 수행하지 않으므로,
+보안 판단이나 머지 차단에 사용하면 안 된다.** 정적 분석 및 LLM 연동은 별도 구현 후 이 진입점에 연결한다.
+
 > **방향 변경 안내**
 > 처음에는 웹에 코드를 올려 검사하는 사이트로 시작했지만, 지금은 **GitHub Action 기반 PR 코드리뷰**가 프로젝트의 메인이다.
 > 설계: [docs/HUNK_CODE_REVIEW_DESIGN.md](docs/HUNK_CODE_REVIEW_DESIGN.md)
