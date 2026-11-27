@@ -8,8 +8,8 @@
 - **상수 판정 수정:** 같은 파일의 `final` 필드(`private static final String TABLE = "users"`)를 상수로 계산하지 못해 LLM에 넘기던 문제
 - 측정 (GitHub 기본 러너, 판정 1건): Groq `openai/gpt-oss-120b` 1~2초, `qwen/qwen3.8-27b` 1~1.4초. 같은 러너의 Ollama 7B 72초, 3B 53초는 30초 제한을 넘음
 - **사용 한도(429) 처리:** 전에는 한도에 걸리면 기다리지 않고 바로 다시 보내 결국 판정 불가가 됐다. 이제 API가 알려 준 시간만큼 기다렸다 다시 보내고(시도 횟수에 넣지 않음, 최대 3번), 하루 한도처럼 1분 넘게 기다려야 하면 바로 "사용 한도" 판정 불가로 둔다. 응답의 `rateLimited`로 PR 요약에 "사용 한도에 걸렸다"고 알린다. 429 본문(조직 ID 포함)은 로그에 남기지 않는다
-- **외부 API 측정기** (`ApiBench`, runner-bench `groq-bench` 워크플로): OWASP Benchmark SQL·명령어·경로·XSS에서 진짜·안전을 같은 수로 504건 골라 PR 검토와 같은 순서로 판정. 무료 하루 한도를 넘으므로 결과를 한 건씩 저장하고 이어서 잰다. 사용 토큰도 센다
-- 실제 PR 확인 (asdf1454/secureview-runner-bench PR 1): SpotBugs+FindSecBugs SARIF → 판정 → 댓글. SQL 인젝션은 진짜 취약점으로 댓글, 허용 목록으로 정렬 열을 고르는 SQL은 오탐 추정. PR 검토 단계 5~8초
+- **외부 API 측정기** (`ApiBench`): OWASP Benchmark SQL·명령어·경로·XSS에서 진짜·안전을 같은 수로 504건 골라 PR 검토와 같은 순서로 판정. 무료 하루 한도를 넘으므로 결과를 한 건씩 저장하고 이어서 잰다. 사용 토큰도 센다
+- 실제 PR 확인 (시험용 저장소의 PR): SpotBugs+FindSecBugs SARIF → 판정 → 댓글. SQL 인젝션은 진짜 취약점으로 댓글, 허용 목록으로 정렬 열을 고르는 SQL은 오탐 추정. PR 검토 단계 5~8초
 
 ## v1.2.0 (2026-11-18, 로컬)
 - **상수 판정 (`ConstantArgs`):** 위험한 호출(SQL 실행, `Runtime.exec`·`ProcessBuilder`, `File`·`FileInputStream`·`Paths.get`, 응답 `print`·`write`·`format`)에 들어가는 값이 공격자가 바꿀 수 없는 값뿐인 것을 코드로 계산할 수 있으면, LLM을 부르지 않고 오탐 추정으로 판정 (`JudgeService`, CWE-89·78·22·79)
@@ -62,7 +62,7 @@
 - 재현한 결함 목록 `docs/KNOWN_ISSUES.md`, README에 처음 실행 안내 추가. 코드 변경 없음, 결함은 아직 고치지 않음
 
 ## v1.0.1 (2026-11-07)
-- 전체 작업 정리 `docs/PROGRESS.md`와 그래프 6개 추가. 코드 변경 없음
+- 전체 작업 정리 문서와 그래프 6개 추가. 코드 변경 없음
 
 ## v1.0.0 (2026-11-07)
 - CWE별 수정 방법을 S6 프롬프트에 추가. 새 표준 클래스는 패키지 포함 이름으로 쓰도록 지시
