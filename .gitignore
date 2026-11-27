@@ -23,3 +23,7 @@ Thumbs.db
 .env
 *.env
 application-secret.yml
+
+# GitHub Action (securereview)
+.github/scripts/securereview/build/
+.github/scripts/securereview/.gradle/

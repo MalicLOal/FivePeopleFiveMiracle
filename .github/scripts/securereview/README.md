@@ -1,0 +1,73 @@
+# securereview: GitHub Action 본체: 강민재
+
+PR이 열리면 바뀐 Java 코드를 Hunk(변경 덩어리) 단위로 나눠 검토하고,
+진짜 취약점으로 판정된 줄에 인라인 댓글을 단다. 설계: [docs/HUNK_CODE_REVIEW_DESIGN.md](../../../docs/HUNK_CODE_REVIEW_DESIGN.md)
+
+**지금 상태: 데모.** 검토기는 정규식으로 흉내만 내는 가짜(`FakeReviewer`)다. 외부 AI 검토기를 끼우면 진짜가 된다.
+
+## 흐름
+
+```text
+PR 이벤트 → .github/workflows/securereview.yml
+  1. Diff 받기                     GitHubClient.pullRequestDiff
+  2. 파일·Hunk로 나누기             DiffParser (새 파일 기준 줄 번호 계산)
+  3. 검토할 Hunk 고르기             HunkFilter (Java만, 삭제만/주석만 제외, 한도 20파일·20Hunk)
+  4. Hunk마다 검토                  Reviewer  ← 외부 AI 검토기가 들어갈 자리
+  5. 결과 검사·분류                 ResultValidator (인라인 / 위치 확인 필요 / 오탐 / 판정 불가)
+  6. 인라인 댓글 게시 (중복 제외)    ReviewRunner.postInline
+  내내: 진행 상황 댓글 갱신 → 끝나면 요약으로 바뀜   StatusReporter
+```
+
+## 실행
+
+```powershell
+cd .github/scripts/securereview
+.\gradlew.bat test                 # 테스트 18개
+.\gradlew.bat run --args="demo"    # 가짜 PR로 전체 흐름 시험
+```
+
+데모 결과는 `build/demo-output/`에 생긴다.
+
+| 파일 | 내용 |
+|---|---|
+| `status-history.md` | 진행 상황 댓글이 바뀐 순서 (수집 → Hunk 1/4 … → 게시 → 요약) |
+| `final-status.md` | 마지막 요약 댓글 |
+| `inline-comments.md` | 줄에 단 댓글 |
+
+데모는 같은 커밋으로 두 번 실행해서, 두 번째에는 인라인 댓글을 다시 달지 않는 것까지 보여 준다.
+콘솔 한글이 깨지면 먼저 `chcp 65001`을 실행한다.
+
+## 가짜 PR (`demo/`)
+
+`sample-pr.diff`는 임시 저장소에서 실제 `git diff`로 만든 것이고, `head/`는 변경 후 파일이다.
+
+| 파일 | 들어 있는 상황 | 기대 결과 |
+|---|---|---|
+| `UserDao.java` | SQL 문자열 이어 붙이기 / 주석만 바뀜 / 메서드 삭제만 | 34번 줄 댓글 / 건너뜀 / 건너뜀 |
+| `CommandRunner.java` (새 파일) | `exec("zip " + 입력)` / 비밀번호 문자열 / 상수만 이어 붙인 SQL | 12번 줄 댓글 / 판정 불가 / 오탐 추정 |
+| `ReportService.java` | `SR_FAKE_FAIL` / `SR_FAKE_OUTSIDE` | 검토 실패 / 위치 확인 필요 |
+| `README.md`, `application.yml` | Java 아님 | 건너뜀 |
+
+가짜 검토기 시험용 표시(`SR_FAKE_FAIL`, `SR_FAKE_OUTSIDE`, `SR_FAKE_FP`, `SR_FAKE_SLOW`)는 `FakeReviewer.java` 주석에 설명이 있다.
+
+## 진짜 검토기를 끼우는 방법 (외부 AI API)
+
+1. `review/Reviewer`를 구현한다. 입력은 `HunkReviewRequest`(Hunk, 추가된 줄과 줄 번호, 파일 전체), 출력은 `HunkReviewResponse`
+2. `Main.chooseReviewer`에 이름을 추가한다
+3. 워크플로의 `SR_REVIEWER`를 그 이름으로 바꾸고, API 키는 저장소 Secrets에 넣어 `env`로 넘긴다
+
+지켜야 할 것
+- `sourceCode`는 프롬프트에 구분자로 감싸 **데이터로만** 넣는다 (코드 안의 지시를 따르지 않게)
+- `verdict`는 `TRUE_POSITIVE` / `LIKELY_FALSE_POSITIVE` / `UNDECIDED`만. 다른 값은 판정 불가로 처리된다
+- `line`은 head 기준 새 파일 줄 번호. 추가된 줄이 아니면 줄 댓글 대신 요약에 들어간다
+- 같은 결과는 같은 `id`를 돌려줘야 재실행 때 중복 댓글이 안 생긴다
+- 한 Hunk에 90초를 넘기면 그 Hunk는 "시간 초과"로 요약에 남는다 (`ReviewRunner.Settings`)
+
+## 실패 처리
+
+| 상황 | 동작 |
+|---|---|
+| 검토기가 한 Hunk에서 실패·시간 초과 | 그 Hunk만 "검토하지 못한 변경"으로 요약 (안전하다는 뜻이 아님을 표시). 단계는 성공 |
+| GitHub가 특정 줄 댓글을 거절 (422) | 하나씩 다시 달고, 안 되는 것만 요약으로 옮김 |
+| 쓰기 권한 없음 (포크 PR) | 검토는 끝까지 하고, Actions 실행 화면 요약에 결과를 남긴 뒤 단계를 실패로 표시 |
+| Diff를 못 받음 | 상태 댓글을 "검토를 마치지 못했습니다"로 바꾸고 단계 실패 |
