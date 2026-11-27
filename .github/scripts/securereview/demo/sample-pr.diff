@@ -1,0 +1,102 @@
+diff --git a/README.md b/README.md
+index 853f09b..048fe48 100644
+--- a/README.md
++++ b/README.md
+@@ -1,3 +1,3 @@
+ # 예제 프로젝트
+ 
+-데모용 저장소입니다.
++데모용 저장소입니다. SecuReview 시험에 씁니다.
+diff --git a/src/main/java/example/CommandRunner.java b/src/main/java/example/CommandRunner.java
+new file mode 100644
+index 0000000..6b9d0ac
+--- /dev/null
++++ b/src/main/java/example/CommandRunner.java
+@@ -0,0 +1,22 @@
++package example;
++
++import java.io.IOException;
++
++public class CommandRunner {
++
++    private static final String ADMIN_PASSWORD = "admin1234";
++    private static final String KEY = "theme";
++
++    // 사용자가 입력한 파일 이름으로 압축 명령 실행
++    public Process compress(String fileName) throws IOException {
++        return Runtime.getRuntime().exec("zip archive.zip " + fileName);
++    }
++
++    public boolean isAdmin(String password) {
++        return ADMIN_PASSWORD.equals(password);
++    }
++
++    public String configQuery() {
++        return "SELECT value FROM config WHERE name = '" + KEY + "'"; // SR_FAKE_FP: 상수만 이어 붙여 안전
++    }
++}
+diff --git a/src/main/java/example/ReportService.java b/src/main/java/example/ReportService.java
+index 143d4e2..c7eb9a2 100644
+--- a/src/main/java/example/ReportService.java
++++ b/src/main/java/example/ReportService.java
+@@ -5,7 +5,7 @@ import java.util.List;
+ public class ReportService {
+ 
+     public int sum(List<Integer> values) {
+-        int total = 0;
++        int total = 0; // SR_FAKE_FAIL: 가짜 검토기 실패 시험용
+         for (int v : values) {
+             total += v;
+         }
+@@ -17,6 +17,6 @@ public class ReportService {
+     }
+ 
+     public String footer() {
+-        return "end";
++        return "end of report"; // SR_FAKE_OUTSIDE: 근거가 Hunk 밖인 결과 시험용
+     }
+ }
+diff --git a/src/main/java/example/UserDao.java b/src/main/java/example/UserDao.java
+index 40ea99b..055a8a0 100644
+--- a/src/main/java/example/UserDao.java
++++ b/src/main/java/example/UserDao.java
+@@ -6,7 +6,7 @@ import java.sql.ResultSet;
+ import java.sql.SQLException;
+ 
+ /**
+- * 사용자 테이블 접근
++ * 사용자 테이블에 접근하는 DAO (조회 전용)
+  */
+ public class UserDao {
+ 
+@@ -16,11 +16,6 @@ public class UserDao {
+         this.connection = connection;
+     }
+ 
+-    public void deleteAll() throws SQLException {
+-        PreparedStatement ps = connection.prepareStatement("DELETE FROM users");
+-        ps.executeUpdate();
+-    }
+-
+     public ResultSet findById(long id) throws SQLException {
+         PreparedStatement ps = connection.prepareStatement("SELECT * FROM users WHERE id = ?");
+         ps.setLong(1, id);
+@@ -33,4 +28,10 @@ public class UserDao {
+         rs.next();
+         return rs.getInt(1);
+     }
++
++    // 이름으로 사용자 찾기 (새 기능)
++    public ResultSet findByName(String name) throws SQLException {
++        String sql = "SELECT * FROM users WHERE name = '" + name + "'";
++        return connection.createStatement().executeQuery(sql);
++    }
+ }
+diff --git a/src/main/resources/application.yml b/src/main/resources/application.yml
+index a7afc92..f9e9468 100644
+--- a/src/main/resources/application.yml
++++ b/src/main/resources/application.yml
+@@ -1,2 +1,2 @@
+ server:
+-  port: 8080
++  port: 9090
