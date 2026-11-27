@@ -181,12 +181,31 @@ Hunk 검토 전용으로 다음 API를 추가한다.
       "explanation": "외부 입력이 PreparedStatement로 바인딩되지 않고 SQL에 연결됩니다.",
       "evidenceLines": [38, 42],
       "suggestion": "쿼리 문자열과 입력값을 분리하고 ? 자리에 바인딩하세요.",
+      "fix": {
+        "startLine": 41,
+        "endLine": 42,
+        "code": "        PreparedStatement ps = conn.prepareStatement(\"SELECT * FROM users WHERE name = ?\");\n        ps.setString(1, name);\n        ResultSet rs = ps.executeQuery();"
+      },
       "model": "qwen2.5-coder:7b",
       "latencySec": 8.2
     }
   ]
 }
 ```
+
+#### 필드 규칙 (Action 쪽에서 기대하는 것)
+
+| 필드 | 규칙 |
+|---|---|
+| `id` | 같은 Hunk의 같은 결과는 재실행해도 **같은 값**. 중복 댓글 방지에 쓴다 |
+| `line`, `endLine` | head 기준 새 파일 줄 번호. `endLine`이 없으면 `line`과 같다고 본다 |
+| `explanation`, `suggestion` | 읽는 사람은 **초급 개발자**. 해요체, 쉬운 말, 전문 용어는 풀어서, 공격 예시 한 개 정도 |
+| `fix` | 바로 반영할 수 있는 고친 코드. head 파일의 `startLine`~`endLine` 줄을 `code`로 바꾼다는 뜻. 들여쓰기까지 포함, 여러 줄은 `\n`. 만들 수 없으면 `null` |
+| 응답 시간 | Hunk 하나에 **85초 안**. 넘으면 Action이 그 Hunk를 "검토 실패"로 요약에 남긴다 |
+| 오류 | `{"error": "...", "message": "..."}` + 4xx/5xx. `message`는 PR 요약 댓글에 보일 수 있으니 소스나 키를 넣지 않는다 |
+
+`fix`가 Hunk의 첫 추가 줄 ~ 마지막 추가 줄 범위 안에 있고 그 범위가 30줄 이하이면,
+Action은 GitHub `suggestion` 블록(Commit suggestion 버튼)으로 보여 준다. 범위를 벗어나면 diff만 보여 준다.
 
 허용 판정은 기존 형식과 맞춘다.
 
@@ -295,6 +314,10 @@ GitHub 댓글의 봇 식별자와 `findingId`를 한 번에 관리한다.
 - 잘못된 요청은 400으로 거절된다.
 - 응답은 스키마 검증을 통과한다.
 - line 번호가 Hunk 범위 밖이면 `INVALID_LINE`으로 거절된다.
+- `TRUE_POSITIVE` 결과에는 가능한 한 `fix`가 들어 있고, 설명은 초급 개발자용 해요체다.
+- Hunk 하나를 85초 안에 처리한다.
+
+Action 쪽 호출 코드는 준비되어 있다: `.github/scripts/securereview/.../review/LlmServerReviewer.java` (PR #7).
 
 ### Phase 3. 정적 분석 연동
 
