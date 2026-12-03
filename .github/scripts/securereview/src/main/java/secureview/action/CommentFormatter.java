@@ -203,12 +203,20 @@ public final class CommentFormatter {
 
     public static String summary(ReviewReport r, String headSha) {
         StringBuilder sb = new StringBuilder();
-        boolean problems = !r.failed.isEmpty() || r.postingError != null;
+        boolean problems = !r.failed.isEmpty() || r.postingError != null || r.staticProblem != null;
         sb.append(problems ? "## ⚠️ SecuReview 검토 완료 (일부 문제 있음)\n\n" : "## ✅ SecuReview 검토 완료\n\n");
+
+        if (r.staticProblem != null) {
+            sb.append("> ❗ **정적 분석 결과를 쓰지 못해서 실제 검토를 하지 못했어요**: ").append(escape(r.staticProblem))
+                    .append("\n> 아래 \"문제를 찾지 못했어요\"는 **안전하다는 뜻이 아니에요**. Actions 탭의 정적 분석 단계 로그를 확인해 주세요.\n\n");
+        }
 
         int totalTp = r.inline.size() + r.unplaced.size();
         if (r.totalHunks == 0) {
             sb.append("검토할 Java 변경이 없어요.\n\n");
+        } else if (totalTp == 0 && r.failed.isEmpty() && !r.undecided.isEmpty()) {
+            sb.append("확실한 보안 문제는 찾지 못했지만, **판정하지 못한 경고가 ").append(r.undecided.size())
+                    .append("건** 있어요. 아래 ⚪ 목록을 열어 직접 확인해 주세요.\n\n");
         } else if (totalTp == 0 && r.failed.isEmpty()) {
             sb.append("검토한 변경에서 보안 문제를 찾지 못했어요. 👍\n\n");
         } else if (totalTp > 0) {
@@ -232,10 +240,20 @@ public final class CommentFormatter {
         if (!r.failed.isEmpty()) {
             sb.append("| ❗ 검토 실패 | ").append(r.failed.size()).append(" |\n");
         }
+        if (!r.staticTools.isEmpty()) {
+            sb.append("| 정적 분석 경고 없음 (AI 검토 생략) | ").append(r.noWarningHunks).append(" |\n");
+        }
         sb.append("| 건너뜀 | ").append(r.skipped.size()).append(" |\n\n");
 
         if (r.postingError != null) {
             sb.append("> ❗ **인라인 댓글을 달지 못했어요**: ").append(r.postingError).append("\n\n");
+        }
+        if (r.rateLimited) {
+            sb.append("> ⏳ **외부 AI의 무료 사용 한도에 걸렸어요.** 기다렸다 다시 보냈지만, 일부 결과가 판정 불가로 남았을 수 있어요. "
+                    + "잠시 뒤 커밋을 하나 더 올리면 다시 검토해요.\n\n");
+        }
+        if (r.budgetExhausted) {
+            sb.append("> ⏱️ **시간 예산을 다 써서 일부 변경을 검토하지 못했어요.** 변경이 많으면 PR을 나눠 올려 주세요.\n\n");
         }
 
         if (!r.unplaced.isEmpty()) {
@@ -270,7 +288,11 @@ public final class CommentFormatter {
 
         learning(sb, r);
 
-        sb.append("<sub>검토기 `").append(escape(r.reviewerName)).append("` · 소요 ").append(formatDuration(r.elapsed))
+        sb.append("<sub>");
+        if (!r.staticTools.isEmpty()) {
+            sb.append("정적 분석 `").append(escape(String.join(", ", r.staticTools))).append("` · ");
+        }
+        sb.append("검토기 `").append(escape(r.reviewerName)).append("` · 소요 ").append(formatDuration(r.elapsed))
                 .append(" · 커밋 `").append(shortSha(headSha)).append("`");
         if (r.duplicateInline > 0) {
             sb.append(" · 이미 단 댓글 ").append(r.duplicateInline).append("건은 다시 달지 않음");

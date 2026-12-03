@@ -1,0 +1,182 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "invocations": [
+        {
+          "executionSuccessful": true,
+          "toolExecutionNotifications": []
+        }
+      ],
+      "results": [
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "requires login"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/main/java/example/CommandRunner.java",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 72,
+                  "endLine": 12,
+                  "snippet": {
+                    "text": "        return Runtime.getRuntime().exec(\"zip archive.zip \" + fileName);"
+                  },
+                  "startColumn": 16,
+                  "startLine": 12
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "운영체제 명령을 상수가 아닌 값으로 실행해요. 사용자 입력이 섞이면 원하지 않는 명령이 실행될 수 있어요."
+          },
+          "properties": {},
+          "ruleId": "rules.command-injection-runtime-exec"
+        },
+        {
+          "fingerprints": {
+            "matchBasedId/v1": "requires login"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "src/main/java/example/UserDao.java",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "endColumn": 62,
+                  "endLine": 35,
+                  "snippet": {
+                    "text": "        return connection.createStatement().executeQuery(sql);"
+                  },
+                  "startColumn": 16,
+                  "startLine": 35
+                }
+              }
+            }
+          ],
+          "message": {
+            "text": "SQL 문장을 상수가 아닌 값으로 만들어 바로 실행해요. 사용자 입력이 섞이면 SQL 삽입이 될 수 있어요."
+          },
+          "properties": {},
+          "ruleId": "rules.sql-injection-nonconstant-query"
+        }
+      ],
+      "tool": {
+        "driver": {
+          "name": "Semgrep OSS",
+          "rules": [
+            {
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "fullDescription": {
+                "text": "운영체제 명령을 상수가 아닌 값으로 실행해요. 사용자 입력이 섞이면 원하지 않는 명령이 실행될 수 있어요."
+              },
+              "help": {
+                "markdown": "운영체제 명령을 상수가 아닌 값으로 실행해요. 사용자 입력이 섞이면 원하지 않는 명령이 실행될 수 있어요.",
+                "text": "운영체제 명령을 상수가 아닌 값으로 실행해요. 사용자 입력이 섞이면 원하지 않는 명령이 실행될 수 있어요."
+              },
+              "id": "rules.command-injection-runtime-exec",
+              "name": "rules.command-injection-runtime-exec",
+              "properties": {
+                "precision": "very-high",
+                "tags": [
+                  "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')",
+                  "security"
+                ],
+                "security-severity": "9.0"
+              },
+              "shortDescription": {
+                "text": "Semgrep Finding: rules.command-injection-runtime-exec"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "fullDescription": {
+                "text": "파일 경로를 상수가 아닌 값으로 만들어요. 사용자 입력이 섞이면 \"../\" 같은 값으로 다른 폴더의 파일을 읽거나 쓸 수 있어요."
+              },
+              "help": {
+                "markdown": "파일 경로를 상수가 아닌 값으로 만들어요. 사용자 입력이 섞이면 \"../\" 같은 값으로 다른 폴더의 파일을 읽거나 쓸 수 있어요.",
+                "text": "파일 경로를 상수가 아닌 값으로 만들어요. 사용자 입력이 섞이면 \"../\" 같은 값으로 다른 폴더의 파일을 읽거나 쓸 수 있어요."
+              },
+              "id": "rules.path-traversal-nonconstant-file",
+              "name": "rules.path-traversal-nonconstant-file",
+              "properties": {
+                "precision": "very-high",
+                "tags": [
+                  "CWE-22: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')",
+                  "security"
+                ],
+                "security-severity": "7.5"
+              },
+              "shortDescription": {
+                "text": "Semgrep Finding: rules.path-traversal-nonconstant-file"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "fullDescription": {
+                "text": "SQL 문장을 상수가 아닌 값으로 만들어 바로 실행해요. 사용자 입력이 섞이면 SQL 삽입이 될 수 있어요."
+              },
+              "help": {
+                "markdown": "SQL 문장을 상수가 아닌 값으로 만들어 바로 실행해요. 사용자 입력이 섞이면 SQL 삽입이 될 수 있어요.",
+                "text": "SQL 문장을 상수가 아닌 값으로 만들어 바로 실행해요. 사용자 입력이 섞이면 SQL 삽입이 될 수 있어요."
+              },
+              "id": "rules.sql-injection-nonconstant-query",
+              "name": "rules.sql-injection-nonconstant-query",
+              "properties": {
+                "precision": "very-high",
+                "tags": [
+                  "CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')",
+                  "security"
+                ],
+                "security-severity": "8.0"
+              },
+              "shortDescription": {
+                "text": "Semgrep Finding: rules.sql-injection-nonconstant-query"
+              }
+            },
+            {
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "fullDescription": {
+                "text": "요청에서 받은 값을 HTML 응답에 그대로 써요. 공격자가 넣은 스크립트가 다른 사람 브라우저에서 실행될 수 있어요(XSS)."
+              },
+              "help": {
+                "markdown": "요청에서 받은 값을 HTML 응답에 그대로 써요. 공격자가 넣은 스크립트가 다른 사람 브라우저에서 실행될 수 있어요(XSS).",
+                "text": "요청에서 받은 값을 HTML 응답에 그대로 써요. 공격자가 넣은 스크립트가 다른 사람 브라우저에서 실행될 수 있어요(XSS)."
+              },
+              "id": "rules.xss-servlet-writer",
+              "name": "rules.xss-servlet-writer",
+              "properties": {
+                "precision": "very-high",
+                "tags": [
+                  "CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')",
+                  "security"
+                ],
+                "security-severity": "7.0"
+              },
+              "shortDescription": {
+                "text": "Semgrep Finding: rules.xss-servlet-writer"
+              }
+            }
+          ],
+          "semanticVersion": "1.188.0"
+        }
+      }
+    }
+  ],
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/os/schemas/sarif-schema-2.1.0.json"
+}

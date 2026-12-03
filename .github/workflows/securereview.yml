@@ -1,5 +1,11 @@
 # SecuReview: PR의 바뀐 Java 코드를 Hunk 단위로 검토하고 취약점 줄에 댓글을 단다.
 # 설계: docs/HUNK_CODE_REVIEW_DESIGN.md / 코드: .github/scripts/securereview/
+#
+# 흐름: Semgrep 정적 분석(컴파일 없음) → 러너 안에서 LLM 서버 켜기(외부 AI API) → Hunk마다 판정 → 댓글
+# 팀 서버·GPU가 필요 없다. 저장소 Secrets에 LLM_API_KEY 하나만 넣으면 진짜 검토로 바뀐다.
+#   Settings → Secrets and variables → Actions
+#     Secrets  : LLM_API_KEY   (예: Groq 키. 없으면 가짜 검토기로 흐름만 보여 준다)
+#     Variables: SR_LLM_BASE_URL, SR_LLM_MODEL (선택. 비우면 Groq의 openai/gpt-oss-120b)
 name: SecuReview
 
 on:
@@ -21,6 +27,9 @@ jobs:
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # 키가 있는지만 true/false로 본다 (키 값은 이 줄에 나오지 않는다)
+      HAS_LLM_KEY: ${{ secrets.LLM_API_KEY != '' }}
     steps:
       - name: PR head 코드 받기
         uses: actions/checkout@v4
@@ -34,13 +43,45 @@ jobs:
           java-version: '17'
           cache: gradle
 
+      - name: 정적 분석 (Semgrep, 바뀐 Java 파일만)
+        id: semgrep
+        if: env.HAS_LLM_KEY == 'true'
+        continue-on-error: true   # 실패해도 다음 단계가 PR 요약에 "정적 분석 실패"로 알린다
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          bash .github/scripts/securereview/ci/run-semgrep.sh \
+            .github/scripts/securereview/rules/secureview-java.yml \
+            "$RUNNER_TEMP/semgrep.sarif"
+
+      - name: LLM 서버 켜기 (러너 안, 외부 AI API)
+        id: llm
+        if: env.HAS_LLM_KEY == 'true'
+        continue-on-error: true   # 실패해도 다음 단계가 Hunk마다 "검토 실패"로 알린다
+        env:
+          SR_LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          SR_LLM_BASE_URL: ${{ vars.SR_LLM_BASE_URL }}
+          SR_LLM_MODEL: ${{ vars.SR_LLM_MODEL }}
+        run: bash .github/scripts/securereview/ci/start-llm-server.sh llm-server
+
       - name: SecuReview 실행
         working-directory: .github/scripts/securereview
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # 지금은 가짜 검토기. LLM 서버에 /internal/review-hunk가 생기면 llm-server로 바꾸고,
-          # 저장소 Settings → Secrets에 SR_LLM_URL, SR_INTERNAL_KEY를 넣은 뒤 아래 두 줄의 주석을 푼다
-          SR_REVIEWER: fake
-          # SR_LLM_URL: ${{ secrets.SR_LLM_URL }}
-          # SR_INTERNAL_KEY: ${{ secrets.SR_INTERNAL_KEY }}
+          # 키가 있으면 진짜 검토(llm-server), 없으면 가짜 검토기
+          SR_REVIEWER: ${{ env.HAS_LLM_KEY == 'true' && 'llm-server' || 'fake' }}
+          SR_SARIF: ${{ runner.temp }}/semgrep.sarif
+          # SR_LLM_URL, SR_INTERNAL_KEY는 'LLM 서버 켜기' 단계가 넘겨준다
         run: ./gradlew --no-daemon -q run --args="github"
+
+      - name: 문제 확인용 기록 남기기 (정적 분석 결과, LLM 서버 로그)
+        if: always() && env.HAS_LLM_KEY == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: securereview-logs
+          path: |
+            ${{ runner.temp }}/semgrep.sarif
+            ${{ runner.temp }}/llm-server.log
+          if-no-files-found: ignore
+          retention-days: 7

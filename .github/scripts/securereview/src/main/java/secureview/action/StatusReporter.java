@@ -73,7 +73,10 @@ public final class StatusReporter {
             }
         } catch (GitHubException e) {
             disabled = true;
-            log.accept("경고: 진행 상황 댓글을 쓸 수 없어 이후 갱신을 멈춥니다 (" + e.getMessage() + ")");
+            String hint = e.permissionDenied()
+                    ? " → 댓글 쓰기 권한이 없어요. 포크에서 온 PR이면 정상이고, 결과는 Actions 실행 화면의 Summary에 남겨요"
+                    : "";
+            log.accept("경고: 진행 상황 댓글을 쓸 수 없어 이후 갱신을 멈춥니다 (" + e.getMessage() + ")" + hint);
         }
     }
 }

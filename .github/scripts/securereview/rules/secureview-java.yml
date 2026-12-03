@@ -1,0 +1,129 @@
+# SecuReview 정적 분석 규칙 (Semgrep / Opengrep 형식, Java)
+#
+# 컴파일 없이 소스 코드만 보고 "위험한 함수에 상수가 아닌 값이 들어가는 곳"을 찾는다.
+# 일부러 넓게 잡는다(놓치는 것보다 많이 잡는 쪽). 진짜인지 아닌지는 LLM 서버가 판정한다.
+#   - 상수만 이어 붙인 경우 → LLM 서버의 상수 판정(ConstantArgs)이 AI 없이 오탐으로 거른다
+#   - 그 밖의 경우 → LLM이 "외부 입력이 닿는가, 안전 처리를 거치는가"를 보고 판정한다
+#
+# LLM 서버가 판정할 수 있는 4종류만 넣었다: CWE-89(SQL), CWE-78(명령어), CWE-22(경로), CWE-79(XSS)
+# metadata.cwe는 SARIF의 tags로 나가고, Action이 여기서 CWE 번호를 읽는다. 지우면 경고가 버려진다.
+#
+# 이 파일만 고치면 규칙을 늘리거나 줄일 수 있다. 시험: semgrep --config rules/secureview-java.yml 대상폴더
+
+rules:
+  - id: sql-injection-nonconstant-query
+    languages: [java]
+    severity: ERROR
+    message: >-
+      SQL 문장을 상수가 아닌 값으로 만들어 바로 실행해요. 사용자 입력이 섞이면 SQL 삽입이 될 수 있어요.
+    metadata:
+      cwe: "CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')"
+      category: security
+      security-severity: "8.0"
+    patterns:
+      - pattern: $OBJ.$METHOD($QUERY, ...)
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(executeQuery|executeUpdate|executeLargeUpdate|execute|addBatch|prepareStatement|prepareCall|createQuery|createNativeQuery|createSQLQuery|nativeQuery)$
+      - pattern-not: $OBJ.$METHOD("...", ...)
+
+  - id: command-injection-runtime-exec
+    languages: [java]
+    severity: ERROR
+    message: >-
+      운영체제 명령을 상수가 아닌 값으로 실행해요. 사용자 입력이 섞이면 원하지 않는 명령이 실행될 수 있어요.
+    metadata:
+      cwe: "CWE-78: Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+      category: security
+      security-severity: "9.0"
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: Runtime.getRuntime().exec($CMD, ...)
+              - pattern: (Runtime $R).exec($CMD, ...)
+          - pattern-not: Runtime.getRuntime().exec("...", ...)
+          - pattern-not: (Runtime $R).exec("...", ...)
+      - patterns:
+          - pattern-either:
+              - pattern: new ProcessBuilder(..., $ARG, ...)
+              - pattern: (ProcessBuilder $PB).command(..., $ARG, ...)
+          - metavariable-pattern:
+              metavariable: $ARG
+              patterns:
+                - pattern-not: |
+                    "..."
+
+  - id: path-traversal-nonconstant-file
+    languages: [java]
+    severity: WARNING
+    message: >-
+      파일 경로를 상수가 아닌 값으로 만들어요. 사용자 입력이 섞이면 "../" 같은 값으로 다른 폴더의 파일을 읽거나 쓸 수 있어요.
+    metadata:
+      cwe: "CWE-22: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')"
+      category: security
+      security-severity: "7.5"
+    patterns:
+      - pattern-either:
+          - pattern: new java.io.File($PATH)
+          - pattern: new java.io.File($PARENT, $PATH)
+          - pattern: new java.io.FileInputStream($PATH)
+          - pattern: new java.io.FileOutputStream($PATH, ...)
+          - pattern: new java.io.FileReader($PATH, ...)
+          - pattern: new java.io.FileWriter($PATH, ...)
+          - pattern: new java.io.RandomAccessFile($PATH, ...)
+          - pattern: java.nio.file.Paths.get($PATH, ...)
+          - pattern: java.nio.file.Path.of($PATH, ...)
+      - metavariable-pattern:
+          metavariable: $PATH
+          patterns:
+            - pattern-not: |
+                "..."
+            # 이미 File/Path 객체를 넘기는 경우는 그 객체를 만든 곳에서 잡는다
+            - pattern-not: $X.toFile()
+            - pattern-not: (java.io.File $F)
+            - pattern-not: (java.nio.file.Path $P)
+
+  - id: xss-servlet-writer
+    languages: [java]
+    severity: ERROR
+    message: >-
+      요청에서 받은 값을 HTML 응답에 그대로 써요. 공격자가 넣은 스크립트가 다른 사람 브라우저에서 실행될 수 있어요(XSS).
+    metadata:
+      cwe: "CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+      category: security
+      security-severity: "7.0"
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern: (javax.servlet.http.HttpServletRequest $REQ).$GET(...)
+          - metavariable-regex:
+              metavariable: $GET
+              regex: ^(getParameter|getParameterValues|getParameterMap|getHeader|getHeaders|getQueryString|getCookies|getRequestURI|getPathInfo|getInputStream|getReader)$
+      - patterns:
+          - pattern: (jakarta.servlet.http.HttpServletRequest $REQ).$GET(...)
+          - metavariable-regex:
+              metavariable: $GET
+              regex: ^(getParameter|getParameterValues|getParameterMap|getHeader|getHeaders|getQueryString|getCookies|getRequestURI|getPathInfo|getInputStream|getReader)$
+      - patterns:
+          - pattern-inside: |
+              $RET $FUNC(..., @$ANNO(...) $TYPE $PARAM, ...) { ... }
+          - metavariable-regex:
+              metavariable: $ANNO
+              regex: ^(RequestParam|PathVariable|RequestHeader|CookieValue)$
+          - pattern: $PARAM
+    pattern-sanitizers:
+      - pattern: org.owasp.encoder.Encode.$ANY(...)
+      - pattern: Encode.$ANY(...)
+      - pattern: StringEscapeUtils.escapeHtml4(...)
+      - pattern: HtmlUtils.htmlEscape(...)
+      - pattern: (String $S).replaceAll("[<>]", ...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $RES.getWriter().$WRITE($OUT, ...)
+              - pattern: (java.io.PrintWriter $W).$WRITE($OUT, ...)
+              - pattern: $RES.getOutputStream().$WRITE($OUT, ...)
+          - metavariable-regex:
+              metavariable: $WRITE
+              regex: ^(print|println|write|printf|format|append)$
+          - focus-metavariable: $OUT

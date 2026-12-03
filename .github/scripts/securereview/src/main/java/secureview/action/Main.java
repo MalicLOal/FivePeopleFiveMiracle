@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.function.Consumer;
+import secureview.action.analysis.StaticFindings;
 import secureview.action.github.FakeGitHubClient;
 import secureview.action.github.GitHubApiClient;
 import secureview.action.github.GitHubClient;
@@ -55,8 +56,15 @@ public final class Main {
 
         Consumer<String> log = OUT::println;
         FakeGitHubClient gh = new FakeGitHubClient(Files.readString(diffFile, StandardCharsets.UTF_8), log);
-        ReviewRunner runner = new ReviewRunner(gh, new FakeReviewer(), SourceProvider.fromDirectory(sourceDir),
-                ReviewRunner.Settings.defaults(), log);
+        // 기본은 가짜 검토기. SR_REVIEWER=llm-server와 SR_LLM_URL, SR_INTERNAL_KEY를 주면 진짜 LLM 서버로 데모한다
+        // (정적 분석 결과는 SR_SARIF, 없으면 demo/semgrep.sarif)
+        Reviewer reviewer = chooseReviewer(System.getenv().getOrDefault("SR_REVIEWER", "fake"));
+        StaticFindings warnings = reviewer.needsStaticFindings()
+                ? StaticFindings.load(System.getenv().getOrDefault("SR_SARIF", "demo/semgrep.sarif"), sourceDir)
+                : StaticFindings.none();
+        OUT.println("검토기: " + reviewer.name());
+        ReviewRunner runner = new ReviewRunner(gh, reviewer, SourceProvider.fromDirectory(sourceDir),
+                ReviewRunner.Settings.defaults(), warnings, log);
         ReviewRunner.PullRequest pr = new ReviewRunner.PullRequest(1, "demobase0000000", "demohead1234567");
 
         OUT.println("===== 1회차 실행 =====");
@@ -125,17 +133,36 @@ public final class Main {
             OUT.println("pull_request 이벤트가 아닙니다. 건너뜁니다.");
             return 0;
         }
+        String headRepo = prNode.path("head").path("repo").path("full_name").asText("");
+        String baseRepo = prNode.path("base").path("repo").path("full_name").asText(repo);
+        boolean fromFork = !headRepo.isEmpty() && !headRepo.equalsIgnoreCase(baseRepo);
         ReviewRunner.PullRequest pr = new ReviewRunner.PullRequest(
                 prNode.path("number").asInt(),
                 prNode.path("base").path("sha").asText(),
-                prNode.path("head").path("sha").asText());
+                prNode.path("head").path("sha").asText(),
+                fromFork);
 
         Reviewer reviewer = chooseReviewer(System.getenv().getOrDefault("SR_REVIEWER", "fake"));
+        StaticFindings warnings = reviewer.needsStaticFindings()
+                ? StaticFindings.load(System.getenv("SR_SARIF"), Path.of(workspace))
+                : StaticFindings.none();
+        ReviewRunner.Settings settings = ReviewRunner.Settings.defaults();
+        String budget = System.getenv("SR_REVIEW_BUDGET_SEC");
+        if (budget != null && budget.matches("\\d{1,5}")) {
+            settings = settings.withReviewBudget(java.time.Duration.ofSeconds(Integer.parseInt(budget)));
+        }
         GitHubClient gh = new GitHubApiClient(apiUrl, repo, pr.number(), token);
         ReviewRunner runner = new ReviewRunner(gh, reviewer, SourceProvider.fromDirectory(Path.of(workspace)),
-                ReviewRunner.Settings.defaults(), OUT::println);
+                settings, warnings, OUT::println);
 
         OUT.println("SecuReview: " + repo + " PR #" + pr.number() + " (head " + pr.headSha() + "), 검토기 " + reviewer.name());
+        if (fromFork) {
+            OUT.println("알림: 포크 저장소(" + headRepo + ")에서 온 PR이에요. GitHub는 포크 PR에 읽기 전용 토큰을 주기 때문에 "
+                    + "댓글을 못 달 수 있어요. 그래도 검토는 하고, 결과는 이 실행 화면의 Summary에 남겨요.");
+        }
+        if (reviewer.name().equals("fake")) {
+            OUT.println("알림: 가짜 검토기로 실행 중이에요. 진짜 검토를 하려면 저장소 Secrets에 LLM_API_KEY를 넣어 주세요 (README 참고).");
+        }
         ReviewReport report = runner.run(pr);
         printReport(report);
 
@@ -156,11 +183,38 @@ public final class Main {
             return new FakeReviewer();
         }
         if (name.equals("llm-server")) {
-            // 팀 LLM 서버의 /internal/review-hunk. 키는 저장소 Secrets에서 env로 받는다
-            return new LlmServerReviewer(System.getenv("SR_LLM_URL"), System.getenv("SR_INTERNAL_KEY"));
+            // LLM 서버의 /internal/review-hunk. 워크플로가 같은 러너 안에 서버를 띄우고 주소와 키를 env로 넘긴다
+            String url = System.getenv("SR_LLM_URL");
+            String key = System.getenv("SR_INTERNAL_KEY");
+            if (url == null || url.isBlank() || key == null || key.isBlank()) {
+                // 서버를 켜는 단계가 실패했다. 실행 전체를 멈추지 않고, Hunk마다 "검토 실패"로 남겨 PR 요약에서 보이게 한다
+                return unavailable("LLM 서버를 켜지 못했어요. Actions 탭의 'LLM 서버 켜기' 단계 로그를 확인해 주세요 (API 키, 모델 이름)");
+            }
+            return new LlmServerReviewer(url, key);
         }
         // 다른 검토기(외부 AI API 등)는 Reviewer 인터페이스를 구현해서 여기에 추가한다
         throw new IllegalArgumentException("아직 없는 검토기: " + name + " (fake, llm-server 중 하나)");
+    }
+
+    /** 쓸 수 없는 검토기. 부를 때마다 이유를 담아 실패한다 */
+    private static Reviewer unavailable(String reason) {
+        return new Reviewer() {
+            @Override
+            public String name() {
+                return "llm-server";
+            }
+
+            @Override
+            public boolean needsStaticFindings() {
+                return true;
+            }
+
+            @Override
+            public secureview.action.review.HunkReviewResponse review(secureview.action.review.HunkReviewRequest request)
+                    throws secureview.action.review.ReviewException {
+                throw new secureview.action.review.ReviewException(reason);
+            }
+        };
     }
 
     private static String requireEnv(String name) {
