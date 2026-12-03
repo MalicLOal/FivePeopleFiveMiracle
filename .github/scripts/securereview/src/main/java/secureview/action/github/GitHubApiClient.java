@@ -91,6 +91,11 @@ public final class GitHubApiClient implements GitHubClient {
         sendJson("PATCH", "/issues/comments/" + commentId, root);
     }
 
+    @Override
+    public void deleteIssueComment(long commentId) throws GitHubException {
+        send(request("/issues/comments/" + commentId).DELETE().build());
+    }
+
     private List<JsonNode> getPaged(String path) throws GitHubException {
         List<JsonNode> all = new ArrayList<>();
         for (int page = 1; page <= MAX_PAGES; page++) {

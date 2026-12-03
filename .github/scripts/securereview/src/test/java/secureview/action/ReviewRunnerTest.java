@@ -89,8 +89,9 @@ class ReviewRunnerTest {
         assertTrue(history.get(5).contains("3. 댓글 게시 | 🔄 진행 중"));
 
         String last = history.get(6);
-        assertTrue(last.contains("검토 완료 (일부 문제 있음)"), last);
-        assertTrue(last.contains("취약점 의심 3건"), last);
+        assertTrue(last.contains("⚠️ SecuReview 검토 결과"), last);
+        assertTrue(last.contains("보안 문제 3건"), last);
+        assertTrue(last.indexOf("찾은 문제") < last.indexOf("공부하면 좋은 것"), "Hunk 단위 목록이 먼저, 공부거리는 맨 끝");
         assertTrue(last.contains("안전하다는 뜻이 아니에요"), last);
         assertTrue(last.contains(CommentFormatter.STATUS_MARKER));
     }
@@ -159,12 +160,14 @@ class ReviewRunnerTest {
         String body = dao.body();
 
         // 초급자용 설명 순서
-        assertTrue(body.contains("**무엇이 문제인가요?**"), body);
-        assertTrue(body.contains("💡 **SQL 삽입 (SQL Injection)**"), body);
-        assertTrue(body.contains("**어떻게 고치나요?**"), body);
+        assertTrue(body.contains("**🧐 무엇이 문제인가요?**"), body);
+        assertTrue(body.contains("💡 처음 보는 용어: SQL 삽입 (SQL Injection)"), body);
+        assertTrue(body.contains("**🛠️ 이렇게 고쳐 보세요**"), body);
         // 바뀌는 줄만 보여 주는 diff
-        assertTrue(body.contains("```diff\n-        String sql = \"SELECT * FROM users WHERE name = '\" + name + \"'\";"), body);
-        assertTrue(body.contains("+        ps.setString(1, name);"), body);
+        assertTrue(body.contains("- 34 │         String sql = \"SELECT * FROM users WHERE name = '\" + name + \"'\";"), body);
+        assertTrue(body.contains("  31 │ ") && body.contains("  37 │ "), "바꾸는 줄 앞뒤 3줄도 보여 준다: " + body);
+        assertTrue(body.contains("📍 `UserDao.java` 34~35번 줄을 바꾸기"), body);
+        assertTrue(body.contains("+    │         ps.setString(1, name);"), body);
         // suggestion은 댓글 범위(31~36) 전체를 다시 쓴다: 6줄 → 고친 3줄이 2줄을 대신해 7줄
         int s = body.indexOf("```suggestion\n");
         assertTrue(s >= 0, body);
@@ -205,5 +208,24 @@ class ReviewRunnerTest {
         SourceProvider p = SourceProvider.fromDirectory(Path.of("demo/head"));
         assertTrue(p.read("src/main/java/example/UserDao.java").isPresent());
         assertTrue(p.read("../sample-pr.diff").isEmpty());
+    }
+
+    @Test
+    void 줄_댓글을_달면_요약은_그_뒤에_새로_달아_맨_아래에_보이게_한다() {
+        run();
+        assertEquals(1, gh.issueComments().size(), "진행 상황 댓글은 지우고 요약 하나만 남는다");
+        assertTrue(logs.stream().anyMatch(l -> l.contains("PR 댓글 삭제")), String.join("\n", logs));
+        int review = indexOf(l -> l.contains("인라인 리뷰 게시"));
+        int summary = indexOf(l -> l.contains("PR 댓글 작성") && l.contains("검토 결과"));
+        assertTrue(review >= 0 && summary > review, "리뷰(줄 댓글) 다음에 요약: " + String.join("\n", logs));
+    }
+
+    private int indexOf(java.util.function.Predicate<String> p) {
+        for (int i = 0; i < logs.size(); i++) {
+            if (p.test(logs.get(i))) {
+                return i;
+            }
+        }
+        return -1;
     }
 }
