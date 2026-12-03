@@ -38,7 +38,8 @@ class CommentFormatterTest {
         ReviewFinding f = new ReviewFinding("id1", "CWE-89", "HIGH", 2, 2, "SQL 삽입 가능성", Verdicts.TRUE_POSITIVE,
                 0.9, "설명", List.of(2), "방향", null);
         String body = CommentFormatter.hunkBody(List.of(f), String.join("\n", SRC), 1, 3, "sha");
-        assertTrue(body.contains("고친 코드를 자동으로 만들지 못했어요"), body);
+        assertTrue(body.contains("고친 코드는 자동으로 만들지 못했어요"), body);
+        assertTrue(body.contains("! 2 │ b    ◀ 여기"), "고친 코드가 없어도 문제 줄을 앞뒤 코드와 함께 보여 준다: " + body);
         assertFalse(body.contains("```suggestion"), body);
         assertTrue(body.contains("<!-- securereview-id: id1@sha -->"), body);
     }
@@ -51,9 +52,10 @@ class CommentFormatterTest {
                 "e", List.of(2), "s", new CodeFix(2, 2, "B"));
         String body = CommentFormatter.hunkBody(List.of(late, early), String.join("\n", SRC), 2, 4, "sha");
 
-        assertTrue(body.startsWith("### 🔒 SecuReview: 이 변경에서 보안 문제 2건을 찾았어요"), body);
-        assertTrue(body.indexOf("#### 1. SQL (2번 줄)") < body.indexOf("#### 2. 명령 (4번 줄)"), body);
-        assertTrue(body.contains("위험도 🟠 보통"), body);
+        assertTrue(body.startsWith("## 🔒 SecuReview · 보안 문제 2건"), body);
+        assertTrue(body.indexOf("### 1️⃣ SQL · 2번 줄") >= 0 && body.indexOf("### 1️⃣ SQL · 2번 줄") < body.indexOf("### 2️⃣ 명령 · 4번 줄"), body);
+        assertTrue(body.contains("| 1 | SQL | 2번 줄 |"), "2건 이상이면 맨 위에 목록: " + body);
+        assertTrue(body.contains("🟠 보통"), body);
         assertTrue(body.contains("```suggestion\nB\nc\nD\n```"), body);
         assertTrue(body.contains("securereview-id: a@sha") && body.contains("securereview-id: b@sha"), body);
     }
@@ -64,5 +66,25 @@ class CommentFormatterTest {
                 "e", List.of(1), "s", new CodeFix(1, 1, "String md = \"```\";"));
         String body = CommentFormatter.hunkBody(List.of(f), "x", 1, 1, "sha");
         assertTrue(body.contains("````suggestion\nString md = \"```\";\n````"), body);
+    }
+
+    @Test
+    void 새로_넣기만_하는_코드는_들어갈_자리의_앞뒤_3줄과_함께_보여_준다() {
+        String[] src = {"l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8"};
+        // 4번 줄과 5번 줄 사이에 두 줄 넣기
+        String diff = CommentFormatter.fixDiff(src, new CodeFix(5, 4, "new1\nnew2"), "`A.java` ");
+
+        assertTrue(diff.contains("📍 `A.java` 4번 줄과 5번 줄 사이에 새로 추가"), diff);
+        assertTrue(diff.contains("  2 │ l2\n  3 │ l3\n  4 │ l4\n+   │ new1\n+   │ new2\n  5 │ l5\n  6 │ l6\n  7 │ l7\n"), diff);
+        assertFalse(diff.contains("\n- "), "지우는 줄은 없다: " + diff);
+        assertFalse(diff.contains("l1"), "앞뒤 3줄까지만: " + diff);
+    }
+
+    @Test
+    void 새로_넣기만_하는_코드도_한_번에_적용하기를_만든다() {
+        String[] src = {"a", "b", "c"};
+        assertEquals("a\nb\nX\nc", CommentFormatter.buildSuggestion(src, 1, 3, List.of(new CodeFix(3, 2, "X"))));
+        assertTrue(new CodeFix(4, 3, "끝에 추가").fitsIn(3));
+        assertFalse(new CodeFix(5, 4, "범위 밖").fitsIn(3));
     }
 }

@@ -175,5 +175,10 @@ class StaticReviewFlowTest {
         public void updateIssueComment(long commentId, String body) throws GitHubException {
             throw new GitHubException(403, "Resource not accessible by integration");
         }
+
+        @Override
+        public void deleteIssueComment(long commentId) throws GitHubException {
+            throw new GitHubException(403, "Resource not accessible by integration");
+        }
     }
 }

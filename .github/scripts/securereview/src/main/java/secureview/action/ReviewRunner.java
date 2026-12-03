@@ -139,7 +139,8 @@ public final class ReviewRunner {
         }
 
         report.elapsed = status.elapsed();
-        status.finish(CommentFormatter.summary(report, pr.headSha()));
+        // 줄 댓글(Hunk 단위)을 새로 달았으면 요약(PR 단위)은 그 아래에 다시 단다. PR 화면에서 줄 댓글이 먼저, 요약이 맨 끝에 보이게
+        status.finish(CommentFormatter.summary(report, pr.headSha()), report.postedComments > 0);
         return report;
     }
 
@@ -236,7 +237,8 @@ public final class ReviewRunner {
             int start = hunk.addedLines().get(0).line();
             int end = hunk.addedLines().get(hunk.addedLines().size() - 1).line();
             List<ReviewFinding> findings = items.stream().map(Placed::finding).toList();
-            String body = CommentFormatter.hunkBody(findings, report.sourceByHunk.get(hunk.id()), start, end, pr.headSha());
+            String body = CommentFormatter.hunkBody(findings, report.sourceByHunk.get(hunk.id()), start, end, pr.headSha(),
+                    hunk.filePath());
             posts.add(new HunkPost(hunk, items, new InlineComment(hunk.filePath(), start, end, body)));
             findingCount += items.size();
         }
