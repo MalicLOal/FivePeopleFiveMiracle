@@ -1,21 +1,73 @@
 # FivePeopleFiveMiracle — SecuReview
 
-컴퓨터를 좋아하는 모든 사람을 위한 사이트의 1단계, **SecuReview(코드 보안 검사)**.
-Java 코드를 올리면 정적 분석(SpotBugs + FindSecBugs)으로 의심 지점을 찾고,
-팀 서버의 LLM(Ollama + Qwen2.5-Coder)이 진짜 취약점인지 판정해서 쉬운 설명을 보여준다.
+**SecuReview: GitHub Action으로 돌아가는 LLM 기반 코드 보안 리뷰.**
+Pull Request가 열리면 GitHub Action이 바뀐 코드만 Hunk(변경 덩어리) 단위로 나누고,
+정적 분석(SpotBugs + FindSecBugs)과 팀 서버의 LLM(Ollama + Qwen2.5-Coder)으로 검토한 뒤
+진짜 취약점으로 판정된 줄에 PR 인라인 댓글을 단다.
+
+## GitHub Action 진입점 (프로토타입)
+
+저장소 루트의 [`action.yml`](action.yml)은 현재 리뷰 실행기를 호출하는 composite Action이다.
+아래 예시처럼 PR 워크플로에서 사용할 수 있다.
+
+```yaml
+name: SecuReview
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  review:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: OWNER/REPOSITORY@<release-tag>
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+```
+
+**현재 진입점은 가짜 검토기를 실행하는 프로토타입이다. 실제 정적 분석이나 LLM 검토를 수행하지 않으므로,
+보안 판단이나 머지 차단에 사용하면 안 된다.** 정적 분석 및 LLM 연동은 별도 구현 후 이 진입점에 연결한다.
+
+> **방향 변경 안내**
+> 처음에는 웹에 코드를 올려 검사하는 사이트로 시작했지만, 지금은 **GitHub Action 기반 PR 코드리뷰**가 프로젝트의 메인이다.
+> 설계: [docs/HUNK_CODE_REVIEW_DESIGN.md](docs/HUNK_CODE_REVIEW_DESIGN.md)
+> 기존 웹 서비스(`backend/`, `frontend/`)를 계속 쓸지, 결과 보기용으로만 남길지, 정리할지는 **팀 논의 중**이다.
+
+## 동작 흐름
+
+```text
+Pull Request (opened / synchronize / reopened / ready_for_review)
+  -> GitHub Action: 변경 파일과 Hunk 수집, Java 변경 줄만 골라냄
+  -> analysis-server: 변경된 Java 파일 정적 분석
+  -> llm-server: POST /internal/review-hunk 로 Hunk 검토
+  -> TRUE_POSITIVE만 해당 줄에 인라인 댓글, 나머지는 요약 댓글
+```
 
 ## 폴더 구조와 담당
 
-| 폴더 | 내용 | 담당 |
-| --- | --- | --- |
-| `backend/` | 웹 서버 (Spring Boot 4.1, Java 17) | 강민재, 정성훈(업로드·작업 큐) |
-| `frontend/` | 화면 (Vue 3) | 강민재 |
-| `analysis-server/` | 분석 서버 (S1~S3) | 정성훈, 김회승 |
-| `llm-server/` | LLM 서버 (S4~S5) | 유환민 |
-| `verify/` | 재검증 모듈 (S7, 12월) | 채무진 |
-| `docs/` | API 명세 링크, 코드 위치 안내 | 전체 |
+| 폴더 | 내용 | 담당 | 상태 |
+| --- | --- | --- | --- |
+| `.github/` | GitHub Action 워크플로와 Hunk 추출·댓글 게시 코드 | 강민재 | 데모 동작, 가짜 검토기 (설계 Phase 1, 4 / PR #7) |
+| `llm-server/` | LLM 서버. `/internal/judge` 동작, Hunk 검토 API `/internal/review-hunk` 추가 예정 | 유환민 | 진행 중 (설계 Phase 2) |
+| `analysis-server/` | 정적 분석 (SpotBugs + FindSecBugs) | 정성훈, 김회승 | 진행 중 (설계 Phase 3) |
+| `verify/` | 재검증 모듈 (S7) | 채무진 | 아직 없음 |
+| `validation_layer/` | 입력·결과 형식 검사 (Python) | 채무진 | 초안 |
+| `backend/` | 웹 서버 (Spring Boot 4.1, Java 17) | 강민재, 정성훈 | 거취 논의 중 |
+| `frontend/` | 화면 (Vue 3) | 강민재 | 거취 논의 중 |
+| `docs/` | 설계 문서, API 명세 링크 | 전체 | |
 
-API 명세: `docs/README.md`
+문서 안내: [docs/README.md](docs/README.md)
+
+---
+
+아래는 **기존 웹 서비스(`backend/`)** 실행 방법이다. 웹의 거취가 정해지면 갱신한다.
 
 ## 필요한 것
 

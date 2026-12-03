@@ -1,0 +1,173 @@
+package secureview.action;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.function.Consumer;
+import secureview.action.github.FakeGitHubClient;
+import secureview.action.github.GitHubApiClient;
+import secureview.action.github.GitHubClient;
+import secureview.action.review.FakeReviewer;
+import secureview.action.review.LlmServerReviewer;
+import secureview.action.review.Reviewer;
+
+/**
+ * 실행 입구.
+ * <pre>
+ *   demo [diff파일] [소스폴더]   가짜 PR·가짜 검토기로 전체 흐름 시험 (기본: demo/sample-pr.diff, demo/head)
+ *   github                      GitHub Actions 안에서 실행 (환경변수에서 PR 정보를 읽음)
+ * </pre>
+ */
+public final class Main {
+
+    private static final PrintStream OUT = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
+
+    public static void main(String[] args) throws Exception {
+        if (args.length == 0) {
+            OUT.println("사용법: demo [diff파일] [소스폴더]  |  github");
+            System.exit(2);
+        }
+        int code = switch (args[0]) {
+            case "demo" -> runDemo(args);
+            case "github" -> runGitHub();
+            default -> {
+                OUT.println("알 수 없는 명령: " + args[0]);
+                yield 2;
+            }
+        };
+        System.exit(code);
+    }
+
+    // ---------- 데모 ----------
+
+    private static int runDemo(String[] args) throws IOException {
+        Path diffFile = Path.of(args.length > 1 ? args[1] : "demo/sample-pr.diff");
+        Path sourceDir = Path.of(args.length > 2 ? args[2] : "demo/head");
+        Path outDir = Path.of("build/demo-output");
+        Files.createDirectories(outDir);
+
+        Consumer<String> log = OUT::println;
+        FakeGitHubClient gh = new FakeGitHubClient(Files.readString(diffFile, StandardCharsets.UTF_8), log);
+        ReviewRunner runner = new ReviewRunner(gh, new FakeReviewer(), SourceProvider.fromDirectory(sourceDir),
+                ReviewRunner.Settings.defaults(), log);
+        ReviewRunner.PullRequest pr = new ReviewRunner.PullRequest(1, "demobase0000000", "demohead1234567");
+
+        OUT.println("===== 1회차 실행 =====");
+        ReviewReport first = runner.run(pr);
+        printReport(first);
+
+        OUT.println("\n===== 2회차 실행 (같은 커밋으로 다시 실행: 중복 댓글이 없어야 함) =====");
+        ReviewReport second = runner.run(pr);
+        printReport(second);
+
+        writeOutputs(gh, outDir);
+        OUT.println("\n결과 파일: " + outDir.toAbsolutePath());
+        OUT.println("  status-history.md   상태 댓글이 바뀐 순서");
+        OUT.println("  final-status.md     마지막 요약 댓글");
+        OUT.println("  inline-comments.md  게시한 인라인 댓글");
+        return first.stepFailed() ? 1 : 0;
+    }
+
+    private static void printReport(ReviewReport r) {
+        OUT.println("--- 결과: Hunk " + r.reviewedHunks + "/" + r.totalHunks + " 검토"
+                + " | 댓글 단 취약점 " + r.inline.size() + " (새로 게시 " + r.postedInline + "건/댓글 " + r.postedComments
+                + "개, 중복 " + r.duplicateInline + ")"
+                + " | 위치 확인 필요 " + r.unplaced.size()
+                + " | 판정 불가 " + r.undecided.size()
+                + " | 오탐 추정 " + r.falsePositive.size()
+                + " | 실패 " + r.failed.size()
+                + " | 건너뜀 " + r.skipped.size());
+    }
+
+    private static void writeOutputs(FakeGitHubClient gh, Path outDir) throws IOException {
+        StringBuilder history = new StringBuilder();
+        int i = 1;
+        for (String body : gh.statusHistory()) {
+            history.append("# 상태 댓글 ").append(i++).append("번째 모습\n\n").append(body).append("\n\n---\n\n");
+        }
+        Files.writeString(outDir.resolve("status-history.md"), history.toString(), StandardCharsets.UTF_8);
+
+        String last = gh.statusHistory().isEmpty() ? "" : gh.statusHistory().get(gh.statusHistory().size() - 1);
+        Files.writeString(outDir.resolve("final-status.md"), last, StandardCharsets.UTF_8);
+
+        StringBuilder inline = new StringBuilder();
+        for (FakeGitHubClient.PostedReview r : gh.reviews()) {
+            inline.append("# 리뷰 (커밋 ").append(r.commitId()).append(")\n\n").append(r.body()).append("\n\n");
+            for (var c : r.comments()) {
+                String where = c.multiLine() ? c.startLine() + "~" + c.line() + "번 줄" : c.line() + "번 줄";
+                inline.append("## `").append(c.path()).append("` ").append(where).append(" (변경 덩어리 댓글)\n\n")
+                        .append(c.body()).append("\n\n");
+            }
+            inline.append("---\n\n");
+        }
+        Files.writeString(outDir.resolve("inline-comments.md"), inline.toString(), StandardCharsets.UTF_8);
+    }
+
+    // ---------- GitHub Actions ----------
+
+    private static int runGitHub() throws IOException {
+        String token = requireEnv("GITHUB_TOKEN");
+        String repo = requireEnv("GITHUB_REPOSITORY");
+        String eventPath = requireEnv("GITHUB_EVENT_PATH");
+        String apiUrl = System.getenv().getOrDefault("GITHUB_API_URL", "https://api.github.com");
+        String workspace = System.getenv().getOrDefault("GITHUB_WORKSPACE", ".");
+
+        JsonNode event = new ObjectMapper().readTree(Path.of(eventPath).toFile());
+        JsonNode prNode = event.path("pull_request");
+        if (prNode.isMissingNode()) {
+            OUT.println("pull_request 이벤트가 아닙니다. 건너뜁니다.");
+            return 0;
+        }
+        ReviewRunner.PullRequest pr = new ReviewRunner.PullRequest(
+                prNode.path("number").asInt(),
+                prNode.path("base").path("sha").asText(),
+                prNode.path("head").path("sha").asText());
+
+        Reviewer reviewer = chooseReviewer(System.getenv().getOrDefault("SR_REVIEWER", "fake"));
+        GitHubClient gh = new GitHubApiClient(apiUrl, repo, pr.number(), token);
+        ReviewRunner runner = new ReviewRunner(gh, reviewer, SourceProvider.fromDirectory(Path.of(workspace)),
+                ReviewRunner.Settings.defaults(), OUT::println);
+
+        OUT.println("SecuReview: " + repo + " PR #" + pr.number() + " (head " + pr.headSha() + "), 검토기 " + reviewer.name());
+        ReviewReport report = runner.run(pr);
+        printReport(report);
+
+        // 댓글을 못 달았어도 Actions 실행 화면에서는 결과를 볼 수 있게
+        String stepSummary = System.getenv("GITHUB_STEP_SUMMARY");
+        if (stepSummary != null && !stepSummary.isBlank()) {
+            String body = report.fatalError != null
+                    ? "## ❌ SecuReview 실패\n\n" + report.fatalError + "\n"
+                    : CommentFormatter.summary(report, pr.headSha());
+            Files.writeString(Path.of(stepSummary), body + "\n", StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        }
+        return report.stepFailed() ? 1 : 0;
+    }
+
+    private static Reviewer chooseReviewer(String name) {
+        if (name.equals("fake")) {
+            return new FakeReviewer();
+        }
+        if (name.equals("llm-server")) {
+            // 팀 LLM 서버의 /internal/review-hunk. 키는 저장소 Secrets에서 env로 받는다
+            return new LlmServerReviewer(System.getenv("SR_LLM_URL"), System.getenv("SR_INTERNAL_KEY"));
+        }
+        // 다른 검토기(외부 AI API 등)는 Reviewer 인터페이스를 구현해서 여기에 추가한다
+        throw new IllegalArgumentException("아직 없는 검토기: " + name + " (fake, llm-server 중 하나)");
+    }
+
+    private static String requireEnv(String name) {
+        String v = System.getenv(name);
+        if (v == null || v.isBlank()) {
+            throw new IllegalStateException("환경변수 " + name + "가 없습니다");
+        }
+        return v;
+    }
+}
