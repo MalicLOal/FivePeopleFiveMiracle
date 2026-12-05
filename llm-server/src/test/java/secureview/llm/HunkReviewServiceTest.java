@@ -66,9 +66,12 @@ class HunkReviewServiceTest {
         assertTrue(f.latencySec() >= 0);
     }
 
-    /** 댓글의 "수정 방향"은 S6 수정안의 이유를 쓴다. 수정 코드 자체는 재검증 전이라 내보내지 않는다. */
+    /**
+     * 댓글의 "수정 방향"은 S6 수정안의 이유를 쓰고, 사전 검사를 통과한 고친 코드는 fix로 함께 보낸다
+     * (설계 문서 6절). 컴파일 재검증(S7) 전이라 Action 댓글에 "아직 빌드로 확인하지 않은 코드"라고 표시한다.
+     */
     @Test
-    void truePositiveGetsSuggestionFromFixReason() {
+    void truePositiveGetsSuggestionAndFixCode() {
         String fixed = "    public String find(String name) {\\n"
                 + "        return \\\"SELECT * FROM \\\" + TABLE + \\\" WHERE name = ?\\\";\\n    }";
         FakeLlm llm = new FakeLlm(FACTS_TP, EXPLAINED, "{\"code\":\"" + fixed + "\",\"reason\":\"? 자리에 바인딩\"}");
@@ -77,6 +80,18 @@ class HunkReviewServiceTest {
 
         assertEquals("? 자리에 바인딩", f.suggestion());
         assertEquals(3, llm.prompts.size());
+        assertNotNull(f.fix());
+        assertTrue(f.fix().startLine() <= 5 && f.fix().endLine() >= 5, "고친 코드는 경고 줄을 포함한 함수 범위를 바꾼다");
+        assertTrue(f.fix().code().contains("WHERE name = ?"), f.fix().code());
+    }
+
+    @Test
+    void fixIsNullWhenNoProposal() {
+        FakeLlm llm = new FakeLlm("{\"source\":\"상수\",\"externalInput\":false,\"evidenceLines\":[5]}");
+
+        HunkReviewResponse.Finding f = service(llm).review(request(null, finding("f1", 5))).findings().get(0);
+
+        assertNull(f.fix());
     }
 
     @Test

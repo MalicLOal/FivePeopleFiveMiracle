@@ -75,7 +75,7 @@ curl -H "X-Internal-Key: 비밀값" -H "Content-Type: application/json" --data-b
 
 `POST /internal/review-hunk`: PR 헝크 하나와, 그 헝크의 바뀐 줄에 걸린 정적 분석 경고들을 받아 판정한다. 형식은 `docs/HUNK_CODE_REVIEW_DESIGN.md` 6절을 따르고, 다른 점은 아래 표에 있다. 호출하는 쪽은 GitHub Action 실행기다.
 
-**Action 실행기와 맞춰야 할 점 (팀 확인 필요):** 이 API는 `findings`(바뀐 줄에 걸린 정적 분석 경고)를 받아 그 경고만 판정한다. `findings`가 없거나 비면 LLM을 부르지 않고 빈 결과를 돌려준다. 지금 `.github/scripts/securereview`의 `LlmServerReviewer`는 `findings`와 `budgetSec`를 보내지 않으므로, 그대로 연결하면 결과가 항상 비어 있다. 응답의 `fix`(고친 코드)도 아직 만들지 않는다(`suggestion`은 문장만).
+**Action 실행기와 맞춰야 할 점 (팀 확인 필요):** 이 API는 `findings`(바뀐 줄에 걸린 정적 분석 경고)를 받아 그 경고만 판정한다. `findings`가 없거나 비면 LLM을 부르지 않고 빈 결과를 돌려준다. 지금 `.github/scripts/securereview`의 `LlmServerReviewer`는 `findings`와 `budgetSec`를 보내지 않으므로, 그대로 연결하면 결과가 항상 비어 있다. (12/6: Action이 `findings`와 `budgetSec`를 보내도록 연결됨. 응답에 `fix`(고친 코드)도 추가함)
 
 ```json
 {"reviewId": "PR head SHA",
@@ -92,6 +92,7 @@ curl -H "X-Internal-Key: 비밀값" -H "Content-Type: application/json" --data-b
  "findings": [{"id": "헝크해시:CWE-89:27", "findingId": "요청한 경고 id", "cwe": "CWE-89", "severity": "MEDIUM",
                "line": 27, "endLine": 27, "title": "...", "verdict": "TRUE_POSITIVE", "confidence": 1.0,
                "explanation": "...", "evidenceLines": [26, 27], "suggestion": "PreparedStatement로 바인딩...",
+               "fix": {"startLine": 24, "endLine": 29, "code": "함수 전체를 고친 코드"},
                "model": "openai/gpt-oss-120b", "latencySec": 4.2}],
  "rateLimited": false}
 ```
@@ -100,7 +101,8 @@ curl -H "X-Internal-Key: 비밀값" -H "Content-Type: application/json" --data-b
 |---|---|
 | 판정 | `/internal/judge`와 같은 로직(상수 판정 → LLM). 경고가 없으면 LLM을 부르지 않는다 |
 | 시간 | 경고 한 건 30초가 아니라 `budgetSec`(PR 전체 예산 중 남은 시간, 최대 45초) 하나로 묶는다. 심각도 높은 경고부터 판정하고, 남은 시간으로 설명 → 수정 방향 순서로 만든다. 시간이 없으면 판정은 `UNDECIDED`, `suggestion`은 `null` |
-| `suggestion` | S6 수정안의 이유 문장(수정 방향). 수정 코드 자체는 재검증 전이라 내보내지 않는다 |
+| `suggestion` | S6 수정안의 이유 문장(수정 방향) |
+| `fix` | S6 수정안의 고친 코드. 사전 검사(줄 번호, 문법, 함수 개수, 선언 유지)를 통과했을 때만 있고, 없으면 `null`. 범위는 경고가 든 함수 전체(`startLine`~`endLine`)라서, Action이 앞뒤의 바뀌지 않은 줄을 잘라 바뀌는 줄만 댓글에 보여 준다. 컴파일 재검증(S7) 전이므로 댓글에 "아직 빌드로 확인하지 않은 코드"라고 표시한다 |
 | `findingId` | 설계안에 없는 값. 요청한 경고와 결과를 잇는다 |
 | `confidence` | LLM이 스스로 낸 값이라 PR 댓글에는 보여 주지 않는다 |
 | 사용 한도(429) | 외부 API가 한도로 거절하면 알려 준 시간만큼 기다렸다 같은 요청을 다시 보낸다(최대 3번, 예산 안에서). 1분 넘게 기다려야 하면(하루 한도 등) 기다리지 않고 `UNDECIDED`, 설명은 "LLM API 사용 한도에 걸려…". 이 요청 중에 한 번이라도 걸렸으면 `rateLimited: true`(설계안에 없는 값). 실행기가 PR 요약에 알리면 사용자가 한도 초과를 알 수 있다 |
