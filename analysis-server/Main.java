@@ -1,6 +1,3 @@
-Main.java
-역할: 실제 분석을 시작하는 실행 클래스
-
 
 import java.nio.file.Files;
 import java.nio.file.Path;

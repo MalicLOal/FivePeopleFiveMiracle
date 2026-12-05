@@ -1,6 +1,3 @@
-SpotBugsResult.java
-역할: SpotBugs 정적 분석 전체 결과를 저장하는 클래스
-
 
 import java.nio.file.Path;
 import java.util.List;
