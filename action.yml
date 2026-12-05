@@ -1,13 +1,37 @@
 name: SecuReview
 author: FivePeopleFiveMiracle
-description: Run the SecuReview Java pull request review prototype.
+description: AI security review for Java pull requests. Static analysis (Semgrep) + LLM verdicts, inline comments for beginners.
 branding:
   icon: shield
   color: blue
+
+# 쓰는 쪽 워크플로 예시는 README의 "GitHub Action 진입점"을 본다.
+# llm-api-key가 없으면 가짜 검토기로 흐름만 보여 준다(보안 판단에 쓰면 안 됨).
 inputs:
   github-token:
     description: GitHub token with contents:read, pull-requests:write, and issues:write permissions.
     required: true
+  llm-api-key:
+    description: OpenAI-compatible LLM API key (e.g. Groq). Leave empty to run the fake reviewer demo.
+    required: false
+    default: ''
+  llm-base-url:
+    description: OpenAI-compatible API base URL.
+    required: false
+    default: https://api.groq.com/openai/v1
+  llm-model:
+    description: Model name for the LLM API.
+    required: false
+    default: openai/gpt-oss-120b
+  semgrep-config:
+    description: Semgrep rules (file path or registry config). Empty uses the SecuReview Java rules bundled with this action.
+    required: false
+    default: ''
+  review-budget-sec:
+    description: Total time budget in seconds for LLM review of one pull request.
+    required: false
+    default: '300'
+
 runs:
   using: composite
   steps:
@@ -16,10 +40,35 @@ runs:
       with:
         distribution: temurin
         java-version: '17'
+
+    - name: Static analysis (Semgrep, changed Java files)
+      id: semgrep
+      if: inputs.llm-api-key != ''
+      shell: bash
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        SR_RULES: ${{ inputs.semgrep-config != '' && inputs.semgrep-config || format('{0}/.github/scripts/securereview/rules/secureview-java.yml', github.action_path) }}
+      run: bash "${{ github.action_path }}/.github/scripts/securereview/ci/run-semgrep.sh" "$SR_RULES" "$RUNNER_TEMP/semgrep.sarif"
+
+    - name: Start LLM server (inside the runner)
+      id: llm
+      if: inputs.llm-api-key != ''
+      shell: bash
+      continue-on-error: true
+      env:
+        SR_LLM_API_KEY: ${{ inputs.llm-api-key }}
+        SR_LLM_BASE_URL: ${{ inputs.llm-base-url }}
+        SR_LLM_MODEL: ${{ inputs.llm-model }}
+      run: bash "${{ github.action_path }}/.github/scripts/securereview/ci/start-llm-server.sh" "${{ github.action_path }}/llm-server"
+
     - name: Run SecuReview
       shell: bash
       working-directory: ${{ github.action_path }}/.github/scripts/securereview
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
-        SR_REVIEWER: fake
+        SR_REVIEWER: ${{ inputs.llm-api-key != '' && 'llm-server' || 'fake' }}
+        SR_SARIF: ${{ runner.temp }}/semgrep.sarif
+        SR_REVIEW_BUDGET_SEC: ${{ inputs.review-budget-sec }}
       run: ./gradlew --no-daemon --quiet run --args="github"

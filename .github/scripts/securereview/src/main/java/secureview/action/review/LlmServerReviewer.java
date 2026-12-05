@@ -14,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import secureview.action.analysis.StaticFinding;
 import secureview.action.diff.AddedLine;
 
 /**
@@ -58,6 +59,12 @@ public final class LlmServerReviewer implements Reviewer {
     @Override
     public String name() {
         return "llm-server";
+    }
+
+    /** LLM 서버는 정적 분석 경고만 판정한다. 경고 없이 보내면 빈 결과만 돌아온다 (TEAM_API.md) */
+    @Override
+    public boolean needsStaticFindings() {
+        return true;
     }
 
     @Override
@@ -107,6 +114,25 @@ public final class LlmServerReviewer implements Reviewer {
             added.addObject().put("line", a.line()).put("code", a.code());
         }
         root.put("sourceCode", r.sourceCode());
+        // 정적 분석 경고: API 명세 형식 A. LLM은 이 경고만 판정하고 새 경고를 만들지 않는다
+        ArrayNode findings = root.putArray("findings");
+        for (StaticFinding f : r.findings()) {
+            findings.addObject()
+                    .put("jobId", r.reviewId())
+                    .put("findingId", f.findingId())
+                    .put("language", "JAVA")
+                    .put("cwe", f.cwe())
+                    .put("title", f.title())
+                    .put("severity", f.severity())
+                    .put("tool", f.tool())
+                    .put("ruleId", f.ruleId())
+                    .put("toolMessage", f.message())
+                    .put("line", f.line())
+                    .put("sourcePath", f.path());
+        }
+        if (r.budgetSec() != null) {
+            root.put("budgetSec", r.budgetSec());
+        }
         return root.toString();
     }
 
@@ -137,7 +163,7 @@ public final class LlmServerReviewer implements Reviewer {
                     f.path("suggestion").asText(""),
                     fix(f.path("fix"))));
         }
-        return new HunkReviewResponse(hunkId, findings);
+        return new HunkReviewResponse(hunkId, findings, root.path("rateLimited").asBoolean(false));
     }
 
     private static CodeFix fix(JsonNode f) {

@@ -93,6 +93,13 @@ public final class FakeGitHubClient implements GitHubClient {
         log.accept("[가짜 GitHub] PR 댓글 갱신 #" + commentId + ": " + firstLine(body));
     }
 
+    @Override
+    public void deleteIssueComment(long commentId) throws GitHubException {
+        checkWrite("DELETE /issues/comments/" + commentId);
+        issueComments.remove(commentId);
+        log.accept("[가짜 GitHub] PR 댓글 삭제 #" + commentId);
+    }
+
     private void checkWrite(String what) throws GitHubException {
         if (denyWrites) {
             throw new GitHubException(403, what + " → HTTP 403: Resource not accessible by integration");

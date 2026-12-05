@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import secureview.action.analysis.StaticFinding;
 import secureview.action.diff.AddedLine;
 import secureview.action.diff.Hunk;
 
@@ -134,5 +135,41 @@ class LlmServerReviewerTest {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> new LlmServerReviewer("http://x", null));
         assertFalse(e.getMessage().isBlank());
+    }
+
+    @Test
+    void 정적_분석_경고를_형식_A로_보내고_rateLimited를_읽는다() throws Exception {
+        AtomicReference<String> body = new AtomicReference<>();
+        String url = start(200, "{\"hunkId\":\"h1\",\"findings\":[],\"rateLimited\":true}", body, null, 0);
+        HunkReviewRequest base = request();
+        StaticFinding w = new StaticFinding("sarif-abc", "Semgrep OSS", "rules.sql", "CWE-89", "HIGH",
+                "SQL 삽입 (SQL Injection)", "SQL 문장을…", "src/UserDao.java", 34);
+        HunkReviewRequest withWarning = new HunkReviewRequest(base.reviewId(), base.baseSha(), base.headSha(),
+                base.language(), base.hunk(), base.sourceCode(), List.of(w), 40);
+
+        HunkReviewResponse res = new LlmServerReviewer(url, "k").review(withWarning);
+
+        assertTrue(res.rateLimited());
+        JsonNode sent = JSON.readTree(body.get());
+        assertEquals(40, sent.path("budgetSec").asInt());
+        JsonNode a = sent.at("/findings/0");
+        assertEquals("pr7-abc", a.path("jobId").asText());
+        assertEquals("sarif-abc", a.path("findingId").asText());
+        assertEquals("JAVA", a.path("language").asText());
+        assertEquals("CWE-89", a.path("cwe").asText());
+        assertEquals("HIGH", a.path("severity").asText());
+        assertEquals("Semgrep OSS", a.path("tool").asText());
+        assertEquals("rules.sql", a.path("ruleId").asText());
+        assertEquals(34, a.path("line").asInt());
+        assertEquals("src/UserDao.java", a.path("sourcePath").asText());
+    }
+
+    @Test
+    void 경고가_없는_요청은_findings가_빈_배열이고_budgetSec가_없다() throws Exception {
+        JsonNode sent = JSON.readTree(LlmServerReviewer.toJson(request()));
+        assertTrue(sent.path("findings").isArray());
+        assertEquals(0, sent.path("findings").size());
+        assertTrue(sent.path("budgetSec").isMissingNode());
+        assertTrue(new LlmServerReviewer("http://x", "k").needsStaticFindings());
     }
 }

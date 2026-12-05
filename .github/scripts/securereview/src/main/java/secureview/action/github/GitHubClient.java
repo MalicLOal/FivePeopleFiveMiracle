@@ -21,4 +21,6 @@ public interface GitHubClient {
     long createIssueComment(String body) throws GitHubException;
 
     void updateIssueComment(long commentId, String body) throws GitHubException;
+
+    void deleteIssueComment(long commentId) throws GitHubException;
 }

@@ -41,8 +41,30 @@ public final class ReviewReport {
     /** 실행 전체를 멈추게 한 오류 (Diff를 못 받음 등) */
     public String fatalError;
 
+    /** 포크에서 온 PR이라 댓글 권한이 없을 수 있음. 이때 권한 오류는 단계 실패로 치지 않는다 */
+    public boolean fromFork;
+    /** 댓글 게시가 권한 부족으로 막혔는지 */
+    public boolean postingDenied;
+
+    /** 정적 분석: 사용한 도구 이름 (비어 있으면 정적 분석 없이 실행) */
+    public List<String> staticTools = new ArrayList<>();
+    /** 정적 분석 경고 전체 수 (이번 PR의 바뀐 줄 밖 경고 포함) */
+    public int staticFindingCount;
+    /** 정적 분석 경고가 하나도 걸리지 않아 LLM을 부르지 않은 Hunk 수 */
+    public int noWarningHunks;
+    /** 정적 분석 결과를 쓰지 못한 이유. 있으면 요약 맨 위에 경고로 보인다 */
+    public String staticProblem;
+    /** 외부 LLM API 사용 한도에 걸린 적이 있는지 */
+    public boolean rateLimited;
+    /** 시간 예산을 다 써서 검토하지 못한 Hunk가 있는지 */
+    public boolean budgetExhausted;
+
     /** Action 단계를 실패로 표시해야 하는지. Hunk 일부 검토 실패는 요약에만 남기고 실패로 치지 않는다. */
     public boolean stepFailed() {
-        return fatalError != null || postingError != null;
+        if (fatalError != null) {
+            return true;
+        }
+        // 포크 PR은 원래 쓰기 권한이 없다. 실패로 표시하면 기여자가 자기 코드 문제로 오해하므로 성공으로 두고 로그·Step Summary로 알린다
+        return postingError != null && !(fromFork && postingDenied);
     }
 }

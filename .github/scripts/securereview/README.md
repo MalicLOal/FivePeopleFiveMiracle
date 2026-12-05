@@ -3,16 +3,19 @@
 PR이 열리면 바뀐 Java 코드를 Hunk(변경 덩어리) 단위로 나눠 검토하고,
 진짜 취약점으로 판정된 줄에 인라인 댓글을 단다. 설계: [docs/HUNK_CODE_REVIEW_DESIGN.md](../../../docs/HUNK_CODE_REVIEW_DESIGN.md)
 
-**지금 상태: 데모.** 검토기는 정규식으로 흉내만 내는 가짜(`FakeReviewer`)다. 외부 AI 검토기를 끼우면 진짜가 된다.
+**지금 상태:** 저장소 Secrets에 `LLM_API_KEY`가 있으면 진짜 검토(Semgrep 정적 분석 → LLM 서버 판정), 없으면 가짜 검토기(`FakeReviewer`)로 흐름만 보여 준다.
 
 ## 흐름
 
 ```text
 PR 이벤트 → .github/workflows/securereview.yml
+  0-1. 정적 분석                   ci/run-semgrep.sh (바뀐 Java 파일만, rules/secureview-java.yml) → SARIF
+  0-2. LLM 서버 켜기                ci/start-llm-server.sh (러너 안 127.0.0.1:8081, 외부 AI API)
   1. Diff 받기                     GitHubClient.pullRequestDiff
   2. 파일·Hunk로 나누기             DiffParser (새 파일 기준 줄 번호 계산)
   3. 검토할 Hunk 고르기             HunkFilter (Java만, 삭제만/주석만·이 폴더 제외, 한도 20파일·20Hunk)
-  4. Hunk마다 검토                  Reviewer  ← 외부 AI 검토기가 들어갈 자리
+  3-1. Hunk에 경고 붙이기           StaticFindings.forHunk (SarifReader가 읽은 경고 중 추가된 줄에 걸린 것만)
+  4. Hunk마다 검토                  Reviewer: LlmServerReviewer (경고 없는 Hunk는 부르지 않음) / FakeReviewer
   5. 결과 검사·분류                 ResultValidator (인라인 / 위치 확인 필요 / 오탐 / 판정 불가)
   6. Hunk마다 댓글 하나 게시 (중복 제외)   ReviewRunner.postInline
   내내: 진행 상황 댓글 갱신 → 끝나면 요약으로 바뀜   StatusReporter
@@ -30,12 +33,55 @@ PR 이벤트 → .github/workflows/securereview.yml
 - 한 번에 적용하기는 고친 코드가 모두 댓글 범위 안에 있고, 범위가 30줄 이하일 때만 넣는다. 아니면 "직접 반영하기" 안내만 남긴다
 - 공부거리와 습관은 검토기 응답과 상관없이 `LearningGuide.java`의 고정 내용에서 나온다. 새 취약점 종류는 거기에 추가한다
 
+## 정적 분석 (Semgrep + SARIF)
+
+- 처음에 쓰던 SpotBugs + FindSecBugs는 **컴파일이 필요**해서 Action에서 쓰기 어려웠다(의존성, 빌드 도구가 저장소마다 다름).
+  그래서 소스만 보고 검사하는 **Semgrep**을 기본으로 쓴다.
+- 규칙은 [`rules/secureview-java.yml`](rules/secureview-java.yml)에 직접 썼다. LLM 서버가 판정할 수 있는 4종류만 넣었다:
+  SQL 삽입(CWE-89), 명령어 삽입(CWE-78), 경로 조작(CWE-22), XSS(CWE-79).
+  "위험한 함수에 상수가 아닌 값이 들어가는 곳"을 일부러 넓게 잡고, 진짜인지는 LLM 서버가 거른다.
+  Semgrep 회사가 관리하는 규칙 모음(`p/java`)은 라이선스(Semgrep Rules License)가 따로 있어서 기본값으로 넣지 않았다.
+- Action은 도구가 아니라 **SARIF 파일**만 본다([`SarifReader`](src/main/java/secureview/action/analysis/SarifReader.java)).
+  CodeQL, PMD, SpotBugs도 SARIF를 낼 수 있어서 도구를 바꿔도 Java 코드는 그대로다. CWE가 없는 경고는 LLM 서버가 판정할 수 없어서 버린다.
+- 정적 분석 단계가 실패하면 PR 요약 맨 위에 "정적 분석 결과를 쓰지 못해서 실제 검토를 하지 못했어요"라고 크게 알린다(안전하다는 뜻으로 오해하지 않게).
+
+규칙 시험 (Python 필요):
+
+```bash
+pip install semgrep
+semgrep --config rules/secureview-java.yml --metrics=off ../../../llm-server/examples/cwe
+```
+
+## 저장소 설정 (진짜 검토 켜기)
+
+Settings → Secrets and variables → Actions
+
+| 종류 | 이름 | 값 |
+|---|---|---|
+| Secret | `LLM_API_KEY` | 외부 AI API 키. Groq는 https://console.groq.com/keys 에서 무료로 만들 수 있다 |
+| Variable (선택) | `SR_LLM_BASE_URL` | 기본 `https://api.groq.com/openai/v1` |
+| Variable (선택) | `SR_LLM_MODEL` | 기본 `openai/gpt-oss-120b` |
+
+- 내부 키(`SR_INTERNAL_KEY`)는 실행할 때마다 새로 만들고 로그에서 가린다. 따로 넣을 필요 없다.
+- 실행 결과 화면의 **Artifacts → securereview-logs**에 Semgrep 결과(SARIF)와 LLM 서버 로그가 7일 동안 남는다.
+- 포크에서 온 PR: GitHub가 Secrets와 쓰기 권한을 주지 않는다. 가짜 검토기로 돌고, 댓글을 못 달아도 실패로 표시하지 않으며 결과는 실행 화면 Summary에 남긴다.
+
 ## 실행
 
 ```powershell
 cd .github/scripts/securereview
-.\gradlew.bat test                 # 테스트 31개
-.\gradlew.bat run --args="demo"    # 가짜 PR로 전체 흐름 시험
+.\gradlew.bat test                 # 테스트 45개
+.\gradlew.bat run --args="demo"    # 가짜 PR + 가짜 검토기로 전체 흐름 시험
+```
+
+진짜 LLM 서버로 데모하기: 다른 창에서 `llm-server`를 켜고(llm-server/README.md "무료 외부 API(Groq)로 실행"), 아래처럼 실행한다.
+정적 분석 결과는 `demo/semgrep.sarif`(데모 파일을 Semgrep으로 검사한 결과)를 쓴다.
+
+```powershell
+$env:SR_REVIEWER = 'llm-server'
+$env:SR_LLM_URL = 'http://127.0.0.1:8081'
+$env:SR_INTERNAL_KEY = 'llm-server를 켤 때 쓴 값'
+.\gradlew.bat run --args="demo"
 ```
 
 데모 결과는 `build/demo-output/`에 생긴다.
@@ -62,22 +108,24 @@ cd .github/scripts/securereview
 
 가짜 검토기 시험용 표시(`SR_FAKE_FAIL`, `SR_FAKE_OUTSIDE`, `SR_FAKE_FP`, `SR_FAKE_SLOW`)는 `FakeReviewer.java` 주석에 설명이 있다.
 
-## 팀 LLM 서버로 검토하기 (`llm-server` 검토기)
+## LLM 서버 검토기 (`llm-server`)
 
-`LlmServerReviewer`가 LLM 서버의 `POST /internal/review-hunk`를 부른다 (설계 문서 6절 형식 + `fix`).
-LLM 서버 쪽 API가 준비되면 다음만 하면 된다.
+`LlmServerReviewer`가 LLM 서버의 `POST /internal/review-hunk`를 부른다. 요청에는 Hunk와 파일 전체 외에
+**그 Hunk의 추가된 줄에 걸린 정적 분석 경고(형식 A)** 와 남은 시간 예산(`budgetSec`)이 들어간다.
+LLM 서버는 이 경고만 판정하므로, 경고가 없는 Hunk는 아예 보내지 않는다(외부 API 무료 한도 절약).
 
-1. 저장소 Settings → Secrets and variables → Actions에 `SR_LLM_URL`(예: `http://서버주소:8081`), `SR_INTERNAL_KEY` 추가
-2. 워크플로에서 `SR_REVIEWER: llm-server`로 바꾸고, `SR_LLM_URL`·`SR_INTERNAL_KEY` 줄의 주석을 푼다
+워크플로가 같은 러너 안에 LLM 서버를 켜고 `SR_LLM_URL`, `SR_INTERNAL_KEY`를 넘겨주므로 따로 설정할 것은 없다.
+팀 GPU PC의 Ollama 서버를 쓰고 싶으면 `start-llm-server.sh` 대신 그 서버 주소를 `SR_LLM_URL`로 넘기면 된다
+(단, GitHub 러너에서 닿을 수 있는 주소여야 한다).
 
 | 상황 | 동작 |
 |---|---|
-| 200 + 올바른 JSON | 결과를 그대로 검사·분류 |
+| 200 + 올바른 JSON | 결과를 그대로 검사·분류. `rateLimited: true`면 요약에 "무료 사용 한도" 안내 |
 | 400/401/503 등 | 그 Hunk만 검토 실패. 요약에는 `error: message`만 보인다 (응답 전체를 싣지 않음) |
 | 85초 안에 답 없음 | 그 Hunk만 검토 실패 ("답하지 않았어요") |
 | `findings`가 배열이 아님 | 그 Hunk만 검토 실패 |
-
-> GitHub Actions는 클라우드에서 돈다. 팀 GPU PC의 LLM 서버에 닿으려면 공개 주소·터널·self-hosted runner 중 하나가 필요하다 (팀 결정 필요).
+| LLM 서버를 켜지 못함 | Hunk마다 "LLM 서버를 켜지 못했어요"로 검토 실패 (실행 전체는 계속) |
+| PR 전체 시간 예산(기본 300초)을 다 씀 | 남은 Hunk는 검토 실패 + 요약에 PR을 나눠 올리라는 안내 |
 
 ## 다른 검토기를 끼우는 방법 (외부 AI API 등)
 

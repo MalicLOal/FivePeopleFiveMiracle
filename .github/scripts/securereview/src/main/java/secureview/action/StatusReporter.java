@@ -50,6 +50,22 @@ public final class StatusReporter {
     }
 
     public void finish(String summaryBody) {
+        finish(summaryBody, false);
+    }
+
+    /**
+     * @param moveToEnd true면 진행 상황 댓글을 지우고 요약을 새 댓글로 단다. PR 대화 탭은 시간순이라,
+     *                  이렇게 해야 방금 단 줄 댓글(리뷰)보다 요약이 아래(마지막)에 온다. 지우지 못하면 그 자리에서 고쳐 쓴다
+     */
+    public void finish(String summaryBody, boolean moveToEnd) {
+        if (moveToEnd && !disabled && commentId != null) {
+            try {
+                gh.deleteIssueComment(commentId);
+                commentId = null;
+            } catch (GitHubException e) {
+                log.accept("경고: 진행 상황 댓글을 지우지 못해 그 자리에 요약을 씁니다 (" + e.getMessage() + ")");
+            }
+        }
         write(summaryBody);
     }
 
@@ -73,7 +89,10 @@ public final class StatusReporter {
             }
         } catch (GitHubException e) {
             disabled = true;
-            log.accept("경고: 진행 상황 댓글을 쓸 수 없어 이후 갱신을 멈춥니다 (" + e.getMessage() + ")");
+            String hint = e.permissionDenied()
+                    ? " → 댓글 쓰기 권한이 없어요. 포크에서 온 PR이면 정상이고, 결과는 Actions 실행 화면의 Summary에 남겨요"
+                    : "";
+            log.accept("경고: 진행 상황 댓글을 쓸 수 없어 이후 갱신을 멈춥니다 (" + e.getMessage() + ")" + hint);
         }
     }
 }

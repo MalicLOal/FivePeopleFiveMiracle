@@ -2,13 +2,10 @@
 
 **SecuReview: GitHub Action으로 돌아가는 LLM 기반 코드 보안 리뷰.**
 Pull Request가 열리면 GitHub Action이 바뀐 코드만 Hunk(변경 덩어리) 단위로 나누고,
-정적 분석(SpotBugs + FindSecBugs)과 팀 서버의 LLM(Ollama + Qwen2.5-Coder)으로 검토한 뒤
-진짜 취약점으로 판정된 줄에 PR 인라인 댓글을 단다.
+정적 분석(Semgrep)이 찾은 경고를 LLM이 진짜인지 판정한 뒤
+진짜 취약점으로 판정된 줄에 초급 개발자용 설명과 고치는 방법을 PR 인라인 댓글로 단다.
 
-## GitHub Action 진입점 (프로토타입)
-
-저장소 루트의 [`action.yml`](action.yml)은 현재 리뷰 실행기를 호출하는 composite Action이다.
-아래 예시처럼 PR 워크플로에서 사용할 수 있다.
+## GitHub Action으로 쓰기
 
 ```yaml
 name: SecuReview
@@ -27,13 +24,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
       - uses: OWNER/REPOSITORY@<release-tag>
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          llm-api-key: ${{ secrets.LLM_API_KEY }}   # 없으면 가짜 검토기로 흐름만 보여 줌
 ```
 
-**현재 진입점은 가짜 검토기를 실행하는 프로토타입이다. 실제 정적 분석이나 LLM 검토를 수행하지 않으므로,
-보안 판단이나 머지 차단에 사용하면 안 된다.** 정적 분석 및 LLM 연동은 별도 구현 후 이 진입점에 연결한다.
+**팀 서버나 GPU가 필요 없다.** Action이 GitHub 러너 안에서 정적 분석(Semgrep)을 돌리고, LLM 서버를 잠깐 켜서
+외부 AI API(OpenAI 형식, 기본 Groq `openai/gpt-oss-120b`)로 판정한다. 필요한 것은 API 키 하나뿐이다.
+
+| 입력 | 기본값 | 설명 |
+| --- | --- | --- |
+| `github-token` | (필수) | 댓글을 다는 토큰 |
+| `llm-api-key` | 없음 | 외부 AI API 키. **비우면 가짜 검토기**(보안 판단에 쓰면 안 됨) |
+| `llm-base-url` | `https://api.groq.com/openai/v1` | OpenAI 형식 API 주소 |
+| `llm-model` | `openai/gpt-oss-120b` | 모델 이름 |
+| `semgrep-config` | Action에 들어 있는 규칙 | 다른 Semgrep 규칙을 쓰고 싶을 때 |
+| `review-budget-sec` | `300` | PR 한 번의 AI 검토 시간 예산(초) |
+
+이 저장소 자체는 `.github/workflows/securereview.yml`로 돌고, Secrets에 `LLM_API_KEY`를 넣으면 진짜 검토로 바뀐다.
+포크에서 온 PR은 GitHub가 Secrets와 쓰기 권한을 주지 않으므로 가짜 검토기로 돌고, 결과는 실행 화면 Summary에만 남는다.
 
 > **방향 변경 안내**
 > 처음에는 웹에 코드를 올려 검사하는 사이트로 시작했지만, 지금은 **GitHub Action 기반 PR 코드리뷰**가 프로젝트의 메인이다.
@@ -44,19 +56,23 @@ jobs:
 
 ```text
 Pull Request (opened / synchronize / reopened / ready_for_review)
+  -> 정적 분석: Semgrep으로 바뀐 Java 파일만 검사 (컴파일 없음) → SARIF 파일
   -> GitHub Action: 변경 파일과 Hunk 수집, Java 변경 줄만 골라냄
-  -> analysis-server: 변경된 Java 파일 정적 분석
-  -> llm-server: POST /internal/review-hunk 로 Hunk 검토
+  -> SARIF 경고 중 각 Hunk의 추가된 줄에 걸린 것만 붙임 (경고 없는 Hunk는 AI를 부르지 않음)
+  -> llm-server (같은 러너 안): POST /internal/review-hunk 로 경고 판정
   -> TRUE_POSITIVE만 해당 줄에 인라인 댓글, 나머지는 요약 댓글
 ```
+
+정적 분석 결과는 공통 형식 **SARIF**로 받는다. Semgrep, CodeQL, PMD, SpotBugs 모두 SARIF를 낼 수 있어서,
+정적 분석 도구를 바꿔도 Action 코드는 그대로 쓴다 (`SR_SARIF`에 파일 경로만 바꾸면 됨).
 
 ## 폴더 구조와 담당
 
 | 폴더 | 내용 | 담당 | 상태 |
 | --- | --- | --- | --- |
-| `.github/` | GitHub Action 워크플로와 Hunk 추출·댓글 게시 코드 | 강민재 | 데모 동작, 가짜 검토기 (설계 Phase 1, 4 / PR #7) |
+| `.github/` | GitHub Action 워크플로, Hunk 추출·정적 분석(SARIF) 연결·댓글 게시 코드, Semgrep 규칙 | 강민재 | 진짜 검토 연결 완료 (설계 Phase 1, 3의 Action 쪽, 4, 5) |
 | `llm-server/` | LLM 서버. `/internal/judge` 동작, Hunk 검토 API `/internal/review-hunk` 추가 예정 | 유환민 | 진행 중 (설계 Phase 2) |
-| `analysis-server/` | 정적 분석 (SpotBugs + FindSecBugs) | 정성훈, 김회승 | 진행 중 (설계 Phase 3) |
+| `analysis-server/` | 정적 분석 (SpotBugs + FindSecBugs) | 정성훈, 김회승 | 컴파일이 필요해 Action에서는 Semgrep으로 대체 검토 중 |
 | `verify/` | 재검증 모듈 (S7) | 채무진 | 아직 없음 |
 | `validation_layer/` | 입력·결과 형식 검사 (Python) | 채무진 | 초안 |
 | `backend/` | 웹 서버 (Spring Boot 4.1, Java 17) | 강민재, 정성훈 | 거취 논의 중 |
