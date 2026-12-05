@@ -1,6 +1,3 @@
-SpotBugsService.java
-역할: 컴파일된 Java 파일을 SpotBugs와 FindSecBugs로 분석하고 취약점 위치를 추출하는 클래스
-
 
 import java.io.File;
 import java.io.IOException;
@@ -300,8 +297,9 @@ public class SpotBugsService {
             }
 
             // 취약점이 발견된 소스 코드 위치 정보 가져오기
-            NodeList sourceLines =
-                bug.getElementsByTagName("SourceLine");
+            // 주의: getElementsByTagName은 <Class>, <Method> 안의 SourceLine(클래스/메서드 전체 범위)도
+            // 함께 반환하므로, BugInstance의 "직계 자식" SourceLine 중 primary="true"를 우선 사용한다.
+            Element primaryLine = findPrimarySourceLine(bug);
 
             // 소스 위치 정보를 저장할 변수 초기화
             String fileName = "";
@@ -309,50 +307,12 @@ public class SpotBugsService {
             int startLine = -1;
             int endLine = -1;
 
-            // 취약점에 연결된 소스 위치를 하나씩 검사
-            for (int j = 0;
-                    j < sourceLines.getLength(); j++) {
-
-                // 현재 소스 위치 정보를 Element로 변환
-                Element line =
-                    (Element) sourceLines.item(j);
-
-                // Java 소스 파일 이름 가져오기
-                String sourceFile =
-                    line.getAttribute("sourcefile");
-
-                // 취약점 시작 줄 번호 가져오기
-                String start =
-                    line.getAttribute("start");
-
-                // 파일 이름과 시작 줄 번호가 존재하는지 확인
-                if (!sourceFile.isBlank()
-                        && !start.isBlank()) {
-
-                    // 발견된 파일 이름 저장
-                    fileName = sourceFile;
-
-                    // Java 클래스 이름 저장
-                    className =
-                        line.getAttribute("classname");
-
-                    // 시작 줄 번호를 정수로 변환
-                    startLine =
-                        Integer.parseInt(start);
-
-                    // 끝 줄 번호 가져오기
-                    String end =
-                        line.getAttribute("end");
-
-                    // 끝 줄이 없으면 시작 줄과 동일하게 설정
-                    // 끝 줄이 있다면 정수로 변환하여 저장
-                    endLine = end.isBlank()
-                        ? startLine
-                        : Integer.parseInt(end);
-
-                    // 첫 번째 유효한 소스 위치를 사용하고 반복 종료
-                    break;
-                }
+            if (primaryLine != null) {
+                fileName = primaryLine.getAttribute("sourcefile");
+                className = primaryLine.getAttribute("classname");
+                startLine = Integer.parseInt(primaryLine.getAttribute("start"));
+                String end = primaryLine.getAttribute("end");
+                endLine = end.isBlank() ? startLine : Integer.parseInt(end);
             }
 
             // 추출한 취약점 정보를 객체로 생성하여 리스트에 저장
@@ -372,6 +332,37 @@ public class SpotBugsService {
 
         // 모든 취약점 정보를 저장한 리스트 반환
         return findings;
+    }
+
+    // BugInstance에서 실제 취약 지점을 나타내는 SourceLine을 찾는 함수
+    // 우선순위: 직계 자식 중 primary="true" → 직계 자식 중 첫 번째 → 하위 요소 중 첫 번째
+    private Element findPrimarySourceLine(Element bug) {
+        Element firstDirect = null;
+        for (org.w3c.dom.Node n = bug.getFirstChild(); n != null; n = n.getNextSibling()) {
+            if (n instanceof Element e
+                    && "SourceLine".equals(e.getTagName())
+                    && !e.getAttribute("sourcefile").isBlank()
+                    && !e.getAttribute("start").isBlank()) {
+                if ("true".equals(e.getAttribute("primary"))) {
+                    return e;
+                }
+                if (firstDirect == null) {
+                    firstDirect = e;
+                }
+            }
+        }
+        if (firstDirect != null) {
+            return firstDirect;
+        }
+        NodeList all = bug.getElementsByTagName("SourceLine");
+        for (int i = 0; i < all.getLength(); i++) {
+            Element e = (Element) all.item(i);
+            if (!e.getAttribute("sourcefile").isBlank()
+                    && !e.getAttribute("start").isBlank()) {
+                return e;
+            }
+        }
+        return null;
     }
 
     // XML에서 지정한 태그의 내용을 가져오는 함수
