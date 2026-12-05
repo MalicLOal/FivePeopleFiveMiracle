@@ -52,12 +52,47 @@ class CommentFormatterTest {
                 "e", List.of(2), "s", new CodeFix(2, 2, "B"));
         String body = CommentFormatter.hunkBody(List.of(late, early), String.join("\n", SRC), 2, 4, "sha");
 
-        assertTrue(body.startsWith("## 🔒 SecuReview · 보안 문제 2건"), body);
-        assertTrue(body.indexOf("### 1️⃣ SQL · 2번 줄") >= 0 && body.indexOf("### 1️⃣ SQL · 2번 줄") < body.indexOf("### 2️⃣ 명령 · 4번 줄"), body);
-        assertTrue(body.contains("| 1 | SQL | 2번 줄 |"), "2건 이상이면 맨 위에 목록: " + body);
+        assertTrue(body.startsWith("### 🔒 SecuReview · 이 변경에서 고칠 곳 2곳"), body);
+        assertTrue(body.indexOf("#### 1️⃣ 2번 줄 · SQL") >= 0 && body.indexOf("#### 1️⃣ 2번 줄 · SQL") < body.indexOf("#### 2️⃣ 4번 줄 · 명령"), body);
+        assertTrue(body.contains("1. 2번 줄 · SQL · 🟠 보통\n2. 4번 줄 · 명령"), "2건 이상이면 맨 위에 짧은 목록: " + body);
         assertTrue(body.contains("🟠 보통"), body);
         assertTrue(body.contains("```suggestion\nB\nc\nD\n```"), body);
         assertTrue(body.contains("securereview-id: a@sha") && body.contains("securereview-id: b@sha"), body);
+    }
+
+    @Test
+    void 함수_전체를_다시_쓴_수정안은_바뀌는_줄만_남긴다() {
+        String[] src = {"void f() {", "  int a = 1;", "  run(a + x);", "  return;", "}"};
+        CodeFix whole = new CodeFix(1, 5, "void f() {\n  int a = 1;\n  runSafe(a, x);\n  check(x);\n  return;\n}");
+        CodeFix t = whole.trimmedAgainst(src);
+        assertEquals(new CodeFix(3, 3, "  runSafe(a, x);\n  check(x);"), t);
+
+        assertNull(new CodeFix(1, 2, "void f() {\n  int a = 1;   ").trimmedAgainst(src), "줄 끝 공백만 다르면 바뀌는 것이 없다");
+        CodeFix insert = new CodeFix(2, 3, "  int a = 1;\n  guard(x);\n  run(a + x);").trimmedAgainst(src);
+        assertEquals(new CodeFix(3, 2, "  guard(x);"), insert, "넣기만 하는 수정은 넣을 자리 앞에 넣기로 바뀐다");
+        assertTrue(insert.isInsertion());
+    }
+
+    @Test
+    void Hunk_댓글은_바꿀_코드를_먼저_보여_주고_이유는_그_뒤에_둔다() {
+        ReviewFinding f = new ReviewFinding("a", "CWE-89", "HIGH", 2, 2, "SQL 삽입", Verdicts.TRUE_POSITIVE, 0.9,
+                "값이 SQL에 그대로 들어가요", List.of(2), "PreparedStatement로 바꾸세요", new CodeFix(2, 2, "B"));
+        String body = CommentFormatter.hunkBody(List.of(f), String.join("\n", SRC), 2, 4, "sha", "src/A.java");
+
+        int how = body.indexOf("**👉 이렇게 바꾸세요:** PreparedStatement로 바꾸세요");
+        int code = body.indexOf("```diff");
+        int why = body.indexOf("**🧐 왜 바꿔야 하나요?** 값이 SQL에 그대로 들어가요");
+        assertTrue(how > 0 && code > how && why > code, "바꾸는 방법 → 바꿀 코드 → 이유 순서: " + body);
+        assertTrue(body.contains("AI가 만든 코드예요. 아직 빌드로 확인하지 않았으니"), body);
+        assertFalse(body.contains("처음 보는 용어"), "용어 풀이·공부거리는 PR 요약으로 옮겼다: " + body);
+    }
+
+    @Test
+    void 고치는_방법이_없으면_취약점별_기본_안내를_쓴다() {
+        ReviewFinding f = new ReviewFinding("a", "CWE-78", "HIGH", 2, 2, "명령", Verdicts.TRUE_POSITIVE, 0.9,
+                "e", List.of(2), null, null);
+        String body = CommentFormatter.hunkBody(List.of(f), String.join("\n", SRC), 2, 4, "sha");
+        assertTrue(body.contains("👉 이렇게 바꾸세요:** 명령을 문자열 하나로 만들지 말고, `ProcessBuilder`"), body);
     }
 
     @Test
