@@ -76,6 +76,11 @@ public final class FakeGitHubClient implements GitHubClient {
     }
 
     @Override
+    public Optional<String> findIssueCommentBody(String marker) {
+        return issueComments.values().stream().filter(b -> b.contains(marker)).findFirst();
+    }
+
+    @Override
     public long createIssueComment(String body) throws GitHubException {
         checkWrite("POST /issues/1/comments");
         long id = nextId++;
