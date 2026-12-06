@@ -2,6 +2,7 @@ package secureview.llm;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Matcher;
@@ -27,7 +28,7 @@ public final class FixEval {
         }
 
         ContextExtractor extractor = new ContextExtractor();
-        FixService service = new FixService(new OllamaClient());
+        FixService service = new FixService(OpenAiCompatibleClient.fromEnv(Duration.ofMinutes(2)));
         int passed = 0;
         int total = 0;
         for (int i = 0; i < lines.size(); i++) {

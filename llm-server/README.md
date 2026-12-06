@@ -1,9 +1,9 @@
 # llm-server (LLM 서버) — 유환민
 
-정적 분석 경고가 진짜 취약점인지 LLM으로 판정하고, 설명과 수정 방향을 만드는 서버. 현재 v1.3.0.
+정적 분석 경고가 진짜 취약점인지 LLM으로 판정하고, 설명과 수정 방향을 만드는 서버. 현재 v1.3.1.
 
 - PR 검토: GitHub Action이 `POST /internal/review-hunk`로 헝크 하나와 그 헝크에 걸린 경고를 보내면 판정 결과를 돌려준다.
-- LLM은 로컬 Ollama 또는 OpenAI 형식 외부 API(무료 Groq 등) 중 하나를 쓴다. 환경 변수로 고른다.
+- LLM은 기본으로 OpenAI 형식 외부 API(무료 Groq의 OpenAI `gpt-oss-120b`)를 쓴다. 로컬 Ollama는 `SR_LLM_PROVIDER=ollama`로 고른다.
 - 판정 값은 `TRUE_POSITIVE` / `LIKELY_FALSE_POSITIVE` / `UNDECIDED` 세 가지다.
 - 검사할 코드는 구분자로 감싸 **데이터로만** 넘긴다 (프롬프트 인젝션 방지).
 - Spring 없이 순수 Java 17로 만들었다.
@@ -52,8 +52,8 @@
 
 1. JDK 17을 설치한다. `JAVA_HOME`은 JDK 17을 가리켜야 한다.
 2. LLM을 하나 고른다.
-   - **외부 API (GPU 없어도 됨):** 아래 "무료 외부 API(Groq)로 실행"
-   - **로컬 Ollama:** [Ollama](https://ollama.com) 설치 후 `ollama pull qwen2.5-coder:7b` (4.7GB, RAM 8GB 이상 권장)
+   - **외부 API (기본, GPU 없어도 됨):** 아래 "무료 외부 API(Groq)로 실행"
+   - **로컬 Ollama (선택):** [Ollama](https://ollama.com) 설치 후 `ollama pull qwen2.5-coder:7b` (4.7GB, RAM 8GB 이상 권장)
 3. 테스트를 돌린다. 첫 실행은 Maven과 라이브러리를 내려받으므로 인터넷이 필요하다.
 
 ```bash
@@ -67,13 +67,10 @@ Ubuntu에서는 `sudo apt install openjdk-17-jdk`로 JDK를 설치한다. 실행
 ### 무료 외부 API(Groq)로 실행
 
 1. https://console.groq.com 에 가입하고 https://console.groq.com/keys 에서 키를 만든다. 결제 수단은 넣지 않아도 된다. 무료 한도를 넘으면 요금 대신 429 오류가 난다.
-2. 아래 변수를 설정하고 서버를 실행한다 (PowerShell).
+2. 아래 변수를 설정하고 서버를 실행한다 (PowerShell). 주소와 모델은 기본값이 Groq와 `openai/gpt-oss-120b`라서 키만 넣으면 된다.
 
 ```powershell
 $env:SR_INTERNAL_KEY = '비밀값'
-$env:SR_LLM_PROVIDER = 'openai'
-$env:SR_LLM_BASE_URL = 'https://api.groq.com/openai/v1'
-$env:SR_LLM_MODEL = 'openai/gpt-oss-120b'
 $env:SR_LLM_API_KEY = '발급받은 키'
 ./mvnw -q compile exec:java "-Dexec.mainClass=secureview.llm.LlmServer"
 ```
@@ -87,6 +84,7 @@ curl.exe -H "X-Internal-Key: 비밀값" -H "Content-Type: application/json" --da
 - GitHub Actions에서는 키를 저장소 Secrets에 `LLM_API_KEY`로 넣고 `SR_LLM_API_KEY: ${{ secrets.LLM_API_KEY }}`로 넘긴다.
 - 키를 넣으면 검사할 코드가 그 API 업체로 전송된다.
 - 다른 OpenAI 형식 API(OpenAI, GitHub Models 등)도 `SR_LLM_BASE_URL`, `SR_LLM_MODEL`, `SR_LLM_API_KEY`만 바꾸면 된다. 실제로 확인한 것은 Groq뿐이다.
+- 예전처럼 `SR_LLM_PROVIDER=openai`를 넣어도 같게 동작한다.
 
 **무료 한도 (Groq `openai/gpt-oss-120b`, 2026-11 기준):** 분당 30회·8천 토큰, 하루 1천 회·20만 토큰.
 
@@ -98,10 +96,11 @@ curl.exe -H "X-Internal-Key: 비밀값" -H "Content-Type: application/json" --da
 
 ```powershell
 $env:SR_INTERNAL_KEY = '비밀값'
+$env:SR_LLM_PROVIDER = 'ollama'
 ./mvnw -q compile exec:java "-Dexec.mainClass=secureview.llm.LlmServer"
 ```
 
-Ollama `/v1`(OpenAI 형식)으로 부를 때는 `SR_LLM_PROVIDER='openai'`, `SR_LLM_BASE_URL='http://localhost:11434/v1'`, `SR_LLM_MODEL='qwen2.5-coder:7b'`로 두고 `SR_LLM_API_KEY`는 비운다. 이때는 Ollama를 켜기 전에 아래를 설정한다. 그대로 두면 긴 함수가 잘리고, 5분 쉬면 모델이 내려가 다음 판정이 30초 제한에 걸린다.
+Ollama `/v1`(OpenAI 형식)으로 부를 때는 `SR_LLM_PROVIDER`를 비우고 `SR_LLM_BASE_URL='http://localhost:11434/v1'`, `SR_LLM_MODEL='qwen2.5-coder:7b'`로 두고 `SR_LLM_API_KEY`는 비운다. 이때는 Ollama를 켜기 전에 아래를 설정한다. 그대로 두면 긴 함수가 잘리고, 5분 쉬면 모델이 내려가 다음 판정이 30초 제한에 걸린다.
 
 ```powershell
 $env:OLLAMA_CONTEXT_LENGTH = '8192'

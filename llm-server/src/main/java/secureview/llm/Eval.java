@@ -2,6 +2,7 @@ package secureview.llm;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -41,7 +42,7 @@ public final class Eval {
         }
 
         ContextExtractor extractor = new ContextExtractor();
-        VerdictService service = new VerdictService(new OllamaClient());
+        VerdictService service = new VerdictService(OpenAiCompatibleClient.fromEnv(Duration.ofMinutes(2)));
         int correct = 0;
         int total = 0;
         int realTotal = 0;
