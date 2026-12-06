@@ -72,6 +72,8 @@ jobs:
           # 키가 있으면 진짜 검토(llm-server), 없으면 가짜 검토기
           SR_REVIEWER: ${{ env.HAS_LLM_KEY == 'true' && 'llm-server' || 'fake' }}
           SR_SARIF: ${{ runner.temp }}/semgrep.sarif
+          # AI 수정안을 같은 규칙으로 다시 검사해서 통과한 것만 ✅ 표시 (semgrep은 정적 분석 단계에서 설치됨)
+          SR_SEMGREP_RULES: ${{ github.workspace }}/.github/scripts/securereview/rules/secureview-java.yml
           # SR_LLM_URL, SR_INTERNAL_KEY는 'LLM 서버 켜기' 단계가 넘겨준다
         run: ./gradlew --no-daemon -q run --args="github"
 

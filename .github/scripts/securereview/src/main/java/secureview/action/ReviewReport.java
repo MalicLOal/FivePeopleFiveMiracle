@@ -59,6 +59,17 @@ public final class ReviewReport {
     /** 시간 예산을 다 써서 검토하지 못한 Hunk가 있는지 */
     public boolean budgetExhausted;
 
+    /** 수정안 검증(채무진 님 SuggestionValidator + Semgrep 재검사)을 했는지, 결과 id별 검사 결과 */
+    public boolean fixCheckEnabled;
+    public final Map<String, secureview.action.validation.FixChecker.Check> fixChecks = new HashMap<>();
+    public int fixesPassed;
+    public int fixesHidden;
+
+    /** 지난 리뷰 대비 반영률. 비교할 지난 리뷰가 없으면 null */
+    public secureview.action.validation.AdoptionTracker.Outcome adoption;
+    /** 요약 댓글 끝에 숨겨 둘 반영률 기록 (다음 커밋에서 읽는다) */
+    public String adoptionMarkers = "";
+
     /** Action 단계를 실패로 표시해야 하는지. Hunk 일부 검토 실패는 요약에만 남기고 실패로 치지 않는다. */
     public boolean stepFailed() {
         if (fatalError != null) {

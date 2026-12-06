@@ -32,6 +32,10 @@ import secureview.action.review.ResultValidator.Placed;
 import secureview.action.review.ReviewException;
 import secureview.action.review.ReviewFinding;
 import secureview.action.review.Reviewer;
+import secureview.action.validation.AdoptionTracker;
+import secureview.action.validation.FixChecker;
+import secureview.action.validation.SuggestionValidator.Warning;
+import secureview.action.validation.WarningSnapshot;
 
 /**
  * Action 전체 흐름: Diff 받기 → Hunk 나누기·고르기 → Hunk마다 검토 → 결과 검사 → 댓글 게시.
@@ -71,6 +75,13 @@ public final class ReviewRunner {
     private final Consumer<String> log;
     private final StaticFindings staticFindings;
     private final ResultValidator validator = new ResultValidator();
+    private FixChecker fixChecker = new FixChecker(null);
+
+    /** AI 수정안을 댓글에 올리기 전에 문법 검사·Semgrep 재검사를 한다 (분석기가 없으면 검사하지 않음) */
+    public ReviewRunner withFixChecker(FixChecker checker) {
+        this.fixChecker = checker == null ? new FixChecker(null) : checker;
+        return this;
+    }
 
     public ReviewRunner(GitHubClient gh, Reviewer reviewer, SourceProvider sources, Settings settings,
                         Consumer<String> log) {
@@ -102,6 +113,13 @@ public final class ReviewRunner {
                     + "건" + (staticFindings.withoutCwe() > 0 ? " (CWE가 없어 뺀 경고 " + staticFindings.withoutCwe() + "건)" : ""));
         }
         long budgetEnd = System.nanoTime() + settings.reviewBudget().toNanos();
+        // 반영률: 지난 요약 댓글은 곧 "검토 중"으로 덮어쓰므로, 그 전에 읽어 둔다
+        String previousSummary = null;
+        try {
+            previousSummary = gh.findIssueCommentBody(CommentFormatter.STATUS_MARKER).orElse(null);
+        } catch (GitHubException e) {
+            log.accept("경고: 지난 요약 댓글을 읽지 못해 반영률을 계산하지 않아요 (" + e.getMessage() + ")");
+        }
         StatusReporter status = new StatusReporter(gh, pr.headSha(), log);
         status.collecting();
 
@@ -126,6 +144,7 @@ public final class ReviewRunner {
                 done++;
             }
 
+            trackAdoption(pr, files, previousSummary, report);
             status.posting(report.totalHunks);
             postInline(pr, report);
         } catch (GitHubException e) {
@@ -212,6 +231,85 @@ public final class ReviewRunner {
      * 인라인 댓글은 Hunk 하나에 하나만 단다. 범위는 그 Hunk의 첫 추가 줄 ~ 마지막 추가 줄이라
      * GitHub 화면에서는 변경 덩어리가 강조되고 그 바로 아래에 댓글이 붙는다.
      */
+    /**
+     * 반영률. 지난 요약 댓글에 숨겨 둔 "그때 알려 준 고칠 곳"과 이번 커밋의 Semgrep 경고를 비교하고,
+     * 이번에 알려 줄 고칠 곳을 다음 커밋을 위해 숨겨 둔다. 정적 분석 결과가 없으면 하지 않는다.
+     */
+    private void trackAdoption(PullRequest pr, List<FileDiff> files, String previousSummary, ReviewReport report) {
+        if (!staticFindings.available()) {
+            return;
+        }
+        String scope = "pr-" + pr.number();
+        Map<String, String[]> sourceCache = new java.util.HashMap<>();
+        java.util.function.Function<String, String[]> lines = path -> sourceCache.computeIfAbsent(path,
+                p -> sources.read(p).map(s -> s.split("\\r?\\n", -1)).orElse(new String[0]));
+
+        // 이번 커밋의 Semgrep 경고 전체와, 이번에 Semgrep이 검사한 파일들
+        Set<Warning> current = new java.util.HashSet<>();
+        for (StaticFinding sf : staticFindings.all()) {
+            String[] src = lines.apply(sf.path());
+            if (sf.cwe() != null && sf.line() >= 1 && sf.line() <= src.length) {
+                current.add(AdoptionTracker.warning(sf.path(), sf.cwe(), src[sf.line() - 1]));
+            }
+        }
+        Set<String> scanned = new java.util.HashSet<>();
+        for (FileDiff f : files) {
+            if (!f.deleted() && f.path().endsWith(".java")) {
+                scanned.add(f.path());
+            }
+        }
+
+        Optional<WarningSnapshot> previous = AdoptionTracker.read(previousSummary);
+        if (previous.isPresent() && previous.get().commit().equals(pr.headSha())) {
+            // 같은 커밋을 다시 돌린 것: 지난번에 계산한 반영률을 그대로 보여 준다
+            report.adoption = AdoptionTracker.readOutcome(previousSummary).orElse(null);
+        } else {
+            report.adoption = previous.flatMap(p -> AdoptionTracker.compare(p, scope, pr.headSha(), current, scanned))
+                    .orElse(null);
+        }
+
+        // 이번에 "고치세요"라고 알려 주는 곳 (다음 커밋에서 비교할 대상)
+        Set<Warning> proposed = new java.util.HashSet<>();
+        List<Placed> told = new ArrayList<>(report.inline);
+        told.addAll(report.unplaced);
+        for (Placed p : told) {
+            String[] src = lines.apply(p.hunk().filePath());
+            int line = p.finding().line();
+            if (p.finding().cwe() != null && line >= 1 && line <= src.length) {
+                proposed.add(AdoptionTracker.warning(p.hunk().filePath(), p.finding().cwe(), src[line - 1]));
+            }
+        }
+        report.adoptionMarkers = AdoptionTracker.marker(scope, pr.headSha(), proposed)
+                + (report.adoption == null ? "" : "\n" + AdoptionTracker.outcomeMarker(report.adoption));
+        if (report.adoption != null) {
+            log.accept("반영률: 지난 커밋 " + report.adoption.previousCommit() + "에서 알려 준 " + report.adoption.proposed()
+                    + "곳 중 " + report.adoption.resolved() + "곳 고침");
+        }
+    }
+
+    /** AI 수정안을 검사하고, 통과 못 한 수정안은 코드를 빼서(설명만 남겨) 돌려준다 */
+    private ReviewFinding checkFix(Placed p, String source, ReviewReport report) {
+        ReviewFinding f = p.finding();
+        if (f.fix() == null || !fixChecker.enabled()) {
+            return f;
+        }
+        report.fixCheckEnabled = true;
+        FixChecker.Check c = fixChecker.check(p.hunk().filePath(), source, f);
+        report.fixChecks.put(f.id(), c);
+        log.accept("수정안 검사 " + p.hunk().filePath() + ":" + f.line() + " → " + c.status()
+                + (c.reason() == null ? "" : " (" + c.reason() + ")"));
+        if (c.status() == FixChecker.Status.PASSED) {
+            report.fixesPassed++;
+            return f;
+        }
+        if (c.status() == FixChecker.Status.FAILED) {
+            report.fixesHidden++;
+            return new ReviewFinding(f.id(), f.cwe(), f.severity(), f.line(), f.endLine(), f.title(), f.verdict(),
+                    f.confidence(), f.explanation(), f.evidenceLines(), f.suggestion(), null);
+        }
+        return f;
+    }
+
     private void postInline(PullRequest pr, ReviewReport report) throws GitHubException {
         if (report.inline.isEmpty()) {
             return;
@@ -239,14 +337,16 @@ public final class ReviewRunner {
             String source = report.sourceByHunk.get(hunk.id());
             // 고칠 곳끼리 멀리 떨어져 있으면 댓글을 나눈다. 댓글마다 범위는 실제로 고칠 줄만 감싼다.
             // 그래야 화면에서 그 줄만 강조되고, "한 번에 적용하기"도 바뀌는 줄만 다시 쓴다. 범위는 Hunk 안으로 제한한다
-            List<List<ReviewFinding>> groups = CommentFormatter.groupByFix(
-                    hunkItems.stream().map(Placed::finding).toList(), source);
+            // AI 수정안 검사(문법·Semgrep 재검사). 통과 못 한 수정안은 코드를 숨기고 설명만 남긴다
+            List<ReviewFinding> shown = hunkItems.stream().map(p -> checkFix(p, source, report)).toList();
+            List<List<ReviewFinding>> groups = CommentFormatter.groupByFix(shown, source);
             int part = 1;
             for (List<ReviewFinding> findings : groups) {
-                List<Placed> items = hunkItems.stream().filter(p -> findings.contains(p.finding())).toList();
+                Set<String> ids = findings.stream().map(ReviewFinding::id).collect(java.util.stream.Collectors.toSet());
+                List<Placed> items = hunkItems.stream().filter(p -> ids.contains(p.finding().id())).toList();
                 int[] range = CommentFormatter.focusRange(findings, source, hunkStart, hunkEnd);
                 String body = CommentFormatter.hunkBody(findings, source, range[0], range[1], pr.headSha(),
-                        hunk.filePath(), part++, groups.size());
+                        hunk.filePath(), part++, groups.size(), report.fixChecks);
                 posts.add(new HunkPost(hunk, items, new InlineComment(hunk.filePath(), range[0], range[1], body)));
                 findingCount += items.size();
             }

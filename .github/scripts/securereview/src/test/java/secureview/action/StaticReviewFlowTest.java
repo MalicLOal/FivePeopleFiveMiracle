@@ -116,6 +116,34 @@ class StaticReviewFlowTest {
         assertTrue(r.stepFailed());
     }
 
+    @Test
+    void 다음_커밋에서_고친_곳을_세어_반영률을_보여_준다() {
+        ReviewRunner.PullRequest first = new ReviewRunner.PullRequest(7, "base000", "aaaaaaa1111");
+        run(gh, demoWarnings(), first);
+        String summary1 = gh.statusHistory().get(gh.statusHistory().size() - 1);
+        assertFalse(summary1.contains("지난 리뷰 반영률"), "첫 리뷰는 비교할 게 없다");
+        assertTrue(summary1.contains("<!-- securereview-proposed:"), "다음 커밋을 위해 고칠 곳을 숨겨 둔다");
+
+        // 다음 커밋: UserDao의 SQL은 고쳤고(경고 사라짐), CommandRunner는 그대로
+        StaticFindings demo = demoWarnings();
+        List<StaticFinding> left = demo.all().stream().filter(f -> f.path().endsWith("CommandRunner.java")).toList();
+        StaticFindings next = new StaticFindings(true, left, demo.tools(), 0, null);
+        ReviewRunner.PullRequest second = new ReviewRunner.PullRequest(7, "base000", "bbbbbbb2222");
+        ReviewReport r = run(gh, next, second);
+
+        assertNotNull(r.adoption);
+        assertEquals(1, r.adoption.resolved());
+        assertEquals(1, r.adoption.remaining());
+        String summary2 = gh.statusHistory().get(gh.statusHistory().size() - 1);
+        assertTrue(summary2.contains("### 📈 지난 리뷰 반영률"), summary2);
+        assertTrue(summary2.contains("지난 커밋 `aaaaaaa`에서 알려 드린 고칠 곳 2곳 중 **1곳을 고쳤어요 (반영률 50%)**"), summary2);
+
+        // 같은 커밋을 다시 돌려도 반영률은 그대로 보인다
+        run(gh, next, second);
+        String summary3 = gh.statusHistory().get(gh.statusHistory().size() - 1);
+        assertTrue(summary3.contains("(반영률 50%)"), summary3);
+    }
+
     /** 경고마다 TRUE_POSITIVE를 돌려주고, 받은 요청을 기록한다 */
     private static final class RecordingReviewer implements Reviewer {
         final List<HunkReviewRequest> requests = new ArrayList<>();
@@ -164,6 +192,11 @@ class StaticReviewFlowTest {
         @Override
         public Optional<Long> findIssueComment(String marker) throws GitHubException {
             return inner.findIssueComment(marker);
+        }
+
+        @Override
+        public Optional<String> findIssueCommentBody(String marker) {
+            return inner.findIssueCommentBody(marker);
         }
 
         @Override

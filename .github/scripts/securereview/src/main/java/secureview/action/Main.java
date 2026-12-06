@@ -1,5 +1,7 @@
 package secureview.action;
 
+import secureview.action.validation.FixChecker;
+import secureview.action.validation.SemgrepAnalyzer;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.FileDescriptor;
@@ -68,6 +70,7 @@ public final class Main {
         ReviewRunner.PullRequest pr = new ReviewRunner.PullRequest(1, "demobase0000000", "demohead1234567");
 
         OUT.println("===== 1회차 실행 =====");
+        runner.withFixChecker(fixChecker());
         ReviewReport first = runner.run(pr);
         printReport(first);
 
@@ -163,6 +166,7 @@ public final class Main {
         if (reviewer.name().equals("fake")) {
             OUT.println("알림: 가짜 검토기로 실행 중이에요. 진짜 검토를 하려면 저장소 Secrets에 LLM_API_KEY를 넣어 주세요 (README 참고).");
         }
+        runner.withFixChecker(fixChecker());
         ReviewReport report = runner.run(pr);
         printReport(report);
 
@@ -176,6 +180,18 @@ public final class Main {
                     StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         }
         return report.stepFailed() ? 1 : 0;
+    }
+
+    /**
+     * AI 수정안 검사기. SR_SEMGREP_RULES(규칙 파일)와 semgrep 명령이 있을 때만 켠다.
+     * 없으면 검사하지 않고 지금처럼 "아직 빌드로 확인하지 않은 코드"라고만 표시한다.
+     */
+    private static FixChecker fixChecker() {
+        SemgrepAnalyzer analyzer = SemgrepAnalyzer.fromEnvironment(System.getenv("SR_SEMGREP_RULES"));
+        OUT.println(analyzer == null
+                ? "알림: 수정안 자동 검사를 건너뛰어요 (SR_SEMGREP_RULES 또는 semgrep 없음)"
+                : "수정안 자동 검사: Java 문법 + Semgrep 재검사 (" + System.getenv("SR_SEMGREP_RULES") + ")");
+        return new FixChecker(analyzer == null ? null : analyzer::hits);
     }
 
     private static Reviewer chooseReviewer(String name) {

@@ -80,6 +80,17 @@ public final class GitHubApiClient implements GitHubClient {
     }
 
     @Override
+    public Optional<String> findIssueCommentBody(String marker) throws GitHubException {
+        for (JsonNode c : getPaged("/issues/" + prNumber + "/comments")) {
+            String body = c.path("body").asText("");
+            if (body.contains(marker)) {
+                return Optional.of(body);
+            }
+        }
+        return Optional.empty();
+    }
+
+    @Override
     public long createIssueComment(String body) throws GitHubException {
         ObjectNode root = JSON.createObjectNode().put("body", body);
         return parse(sendJson("POST", "/issues/" + prNumber + "/comments", root)).path("id").asLong();
