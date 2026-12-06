@@ -42,6 +42,29 @@ public final class OpenAiCompatibleClient implements LlmClient {
         this.timeout = timeout;
     }
 
+    /** 기본 외부 API: Groq 무료 한도 안의 OpenAI gpt-oss-120b. 환경 변수로 다른 OpenAI 형식 API로 바꿀 수 있다. */
+    public static final String DEFAULT_BASE_URL = "https://api.groq.com/openai/v1";
+    public static final String DEFAULT_MODEL = "openai/gpt-oss-120b";
+
+    /** SR_LLM_BASE_URL, SR_LLM_MODEL(없으면 위 기본값), SR_LLM_API_KEY로 만든다. */
+    public static OpenAiCompatibleClient fromEnv(Duration timeout) {
+        return new OpenAiCompatibleClient(env("SR_LLM_BASE_URL", DEFAULT_BASE_URL),
+                System.getenv("SR_LLM_API_KEY"), env("SR_LLM_MODEL", DEFAULT_MODEL), timeout);
+    }
+
+    private static String env(String name, String fallback) {
+        String value = System.getenv(name);
+        return value == null || value.isBlank() ? fallback : value;
+    }
+
+    public String baseUrl() {
+        return uri.toString().substring(0, uri.toString().length() - "/chat/completions".length());
+    }
+
+    boolean hasApiKey() {
+        return apiKey != null && !apiKey.isBlank();
+    }
+
     @Override
     public String generateJson(String prompt) {
         return post(List.of(message("user", prompt)), Map.of("type", "json_object"));

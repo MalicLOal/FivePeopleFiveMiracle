@@ -4,10 +4,11 @@ import com.fasterxml.jackson.databind.ObjectWriter;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 
 /**
- * 실제 Ollama로 S4 → S5 → S8 → S6 흐름을 한 번 돌려 보는 실행 예제.
+ * 실제 LLM(기본 OpenAI 형식 외부 API)으로 S4 → S5 → S8 → S6 흐름을 한 번 돌려 보는 실행 예제.
  * 사용법: Demo <소스 파일> <경고 라인> <CWE 번호>
  */
 public final class Demo {
@@ -22,7 +23,7 @@ public final class Demo {
         Finding finding = new Finding("F-001", file.toString(), line, line,
                 "DEMO", Integer.parseInt(args[2]), "HIGH", "데모용 경고", List.of("demo"));
 
-        OllamaClient llm = new OllamaClient();
+        OpenAiCompatibleClient llm = OpenAiCompatibleClient.fromEnv(Duration.ofMinutes(2));
         long warmUpStarted = System.nanoTime();
         llm.warmUp();
         System.out.println("== 모델 미리 올리기 (" + (System.nanoTime() - warmUpStarted) / 1_000_000 + " ms)");

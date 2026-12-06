@@ -21,6 +21,21 @@ PR 이벤트 → .github/workflows/securereview.yml
   내내: 진행 상황 댓글 갱신 → 끝나면 요약으로 바뀜   StatusReporter
 ```
 
+## 수정안 자동 검사와 반영률 (채무진 님 검증 부품 연결)
+
+**수정안 자동 검사** (`validation/FixChecker`, `SemgrepAnalyzer` → `SuggestionValidator`)
+- AI가 만든 고친 코드를 파일에 끼워 넣고 ① Java 문법 검사 ② 같은 Semgrep 규칙으로 다시 검사한다
+- 원래 경고가 사라지고 새 경고가 없으면 댓글에 **✅ 자동 검사 통과**, 아니면 코드를 숨기고 이유만 남긴다 (🚫)
+- 고친 코드는 실행하지 않는다. `SR_SEMGREP_RULES`(규칙 파일)와 `semgrep` 명령이 없으면 검사하지 않고 "빌드 확인 안 함" 문구만 붙인다
+- 수정안 하나에 Semgrep 한 번(2~4초). PR 하나에 최대 12개
+
+**반영률** (`validation/AdoptionTracker` → `WarningSnapshot`, `AdoptionMetrics`)
+- 이번에 "고치세요"라고 한 곳을 PR 요약 댓글 끝에 숨은 표시(`<!-- securereview-proposed:... -->`)로 남긴다
+- 다음 커밋에서 그 댓글을 덮어쓰기 전에 읽고, 이번 Semgrep 결과와 비교해 요약에 **📈 지난 리뷰 반영률**을 보여 준다
+- "고쳤다"는 LLM 판단이 아니라 Semgrep으로 센다. 같은 파일·CWE·코드(공백 제외)의 경고가 없어졌으면 고친 것. 줄 번호는 보지 않아 위쪽 코드가 바뀌어도 맞게 센다
+- 이번 PR에서 빠진 파일의 경고는 "확인 못 함"으로 따로 센다. 서버나 저장소는 필요 없다
+- 12/6 PR #11 시험: 3곳 중 SQL 1곳을 고친 커밋 → "3곳 중 1곳을 고쳤어요 (반영률 33%)"
+
 ## 댓글 규칙
 
 **읽는 사람은 초급 개발자다.** 모든 댓글은 해요체로, 전문 용어는 풀어서 쓴다.
