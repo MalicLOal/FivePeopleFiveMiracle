@@ -76,12 +76,26 @@ public final class CommentFormatter {
      */
     public static String hunkBody(List<ReviewFinding> findings, String source, int start, int end, String headSha,
                                   String filePath) {
+        return hunkBody(findings, source, start, end, headSha, filePath, 1, 1);
+    }
+
+    /**
+     * @param part  한 Hunk를 여러 댓글로 나눴을 때 이 댓글의 순서 (1부터)
+     * @param parts 한 Hunk를 나눈 댓글 수. 1이면 나누지 않은 것
+     */
+    public static String hunkBody(List<ReviewFinding> findings, String source, int start, int end, String headSha,
+                                  String filePath, int part, int parts) {
         String[] src = source == null ? new String[0] : source.split("\r?\n", -1);
         List<ReviewFinding> sorted = findings.stream().sorted(Comparator.comparingInt(ReviewFinding::line)).toList();
         String file = filePath == null ? "" : "`" + fileName(filePath) + "` ";
 
         StringBuilder sb = new StringBuilder();
-        sb.append("### 🔒 SecuReview · 이 변경에서 고칠 곳 ").append(sorted.size()).append("곳\n\n");
+        sb.append("### 🔒 SecuReview · 이 변경에서 고칠 곳 ").append(sorted.size()).append("곳");
+        if (parts > 1) {
+            // 고칠 곳이 서로 멀리 떨어져 있으면 한 번에 적용하기가 바뀌는 줄만 다시 쓰도록 댓글을 나눈다
+            sb.append(" <sub>(이 변경 덩어리의 댓글 ").append(part).append('/').append(parts).append(")</sub>");
+        }
+        sb.append("\n\n");
         if (sorted.size() > 1) {
             int n = 1;
             for (ReviewFinding f : sorted) {
@@ -166,6 +180,44 @@ public final class CommentFormatter {
         int start = Math.max(hunkStart, Math.min(lo, hunkEnd));
         int end = Math.min(hunkEnd, Math.max(hi, start));
         return new int[] {start, end};
+    }
+
+    /** 고칠 곳 사이에 이 줄 수보다 많은 안 바뀌는 줄이 끼면 댓글을 나눈다 */
+    static final int SPLIT_GAP_LINES = 2;
+
+    /**
+     * 한 Hunk의 결과를 댓글 단위로 묶는다. 결과마다 "문제 줄 + 바뀌는 줄" 범위를 구하고, 범위 사이가
+     * {@link #SPLIT_GAP_LINES}줄 이하로 가까운 것끼리만 한 댓글에 넣는다. 멀리 떨어진 고칠 곳을 한 댓글에 넣으면
+     * 한 번에 적용하기가 그 사이의 안 바뀌는 코드까지 통째로 다시 써서 길고 읽기 어려워지기 때문이다.
+     */
+    public static List<List<ReviewFinding>> groupByFix(List<ReviewFinding> findings, String source) {
+        String[] src = source == null ? new String[0] : source.split("\r?\n", -1);
+        record Span(ReviewFinding f, int from, int to) {
+        }
+        List<Span> spans = new ArrayList<>();
+        for (ReviewFinding f : findings) {
+            int from = f.line();
+            int to = Math.max(f.line(), f.endLine());
+            CodeFix fix = f.fix() == null ? null : f.fix().trimmedAgainst(src);
+            if (fix != null && fix.fitsIn(src.length)) {
+                from = Math.min(from, fix.isInsertion() ? fix.startLine() - 1 : fix.startLine());
+                to = Math.max(to, fix.isInsertion() ? fix.startLine() - 1 : fix.endLine());
+            }
+            spans.add(new Span(f, from, to));
+        }
+        spans.sort(Comparator.comparingInt(Span::from).thenComparingInt(sp -> sp.f().line()));
+        List<List<ReviewFinding>> groups = new ArrayList<>();
+        int groupEnd = Integer.MIN_VALUE;
+        for (Span sp : spans) {
+            if (groups.isEmpty() || sp.from() > groupEnd + SPLIT_GAP_LINES + 1) {
+                groups.add(new ArrayList<>());
+                groupEnd = sp.to();
+            } else {
+                groupEnd = Math.max(groupEnd, sp.to());
+            }
+            groups.get(groups.size() - 1).add(sp.f());
+        }
+        return groups;
     }
 
     /** 검토기가 고치는 방법을 주지 않았을 때 쓰는 취약점별 기본 안내 (한 줄) */
