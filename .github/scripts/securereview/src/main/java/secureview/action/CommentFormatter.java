@@ -60,14 +60,14 @@ public final class CommentFormatter {
     }
 
     /**
-     * Hunk 하나에 다는 댓글. 읽기 쉬운 순서로 쓴다.
+     * Hunk 하나에 다는 댓글 (Hunk 단위 리뷰). 처음 보는 사람도 "어떤 코드를 어떻게 바꾸면 되는지"를 먼저 알 수 있게 쓴다.
      * <ol>
-     *   <li>제목과 (2건 이상이면) 한눈에 보는 목록</li>
-     *   <li>문제마다: 무엇이 문제인가요 → 이렇게 고쳐 보세요 → 정확한 위치의 코드(지금 코드와 바꿀 코드, 앞뒤 3줄 포함)
-     *       → 용어 풀이(접어 둠)</li>
+     *   <li>제목: 이 변경에서 고칠 곳 N곳. 2곳 이상이면 한 줄씩 짧은 목록</li>
+     *   <li>고칠 곳마다: 👉 한 줄로 "이렇게 바꾸세요" → 지금 코드와 바꿀 코드(바뀌는 줄만, 앞뒤 3줄 포함)
+     *       → 🧐 왜 바꿔야 하나요(짧은 설명)</li>
      *   <li>가능하면 "한 번에 적용하기"(GitHub suggestion 블록)</li>
      * </ol>
-     * 공부거리 같은 파일·PR 단위 이야기는 여기 넣지 않고 PR 요약 댓글 맨 끝에 둔다.
+     * 용어 풀이·공부거리 같은 PR 단위 이야기는 여기 넣지 않고 PR 요약 댓글(맨 마지막에 달림)에 모은다.
      *
      * @param source   head 파일 전체 (고친 코드를 끼워 넣을 원본)
      * @param start    댓글 범위 첫 줄 (Hunk의 첫 추가 줄)
@@ -81,13 +81,12 @@ public final class CommentFormatter {
         String file = filePath == null ? "" : "`" + fileName(filePath) + "` ";
 
         StringBuilder sb = new StringBuilder();
-        sb.append("## 🔒 SecuReview · 보안 문제 ").append(sorted.size()).append("건\n\n");
+        sb.append("### 🔒 SecuReview · 이 변경에서 고칠 곳 ").append(sorted.size()).append("곳\n\n");
         if (sorted.size() > 1) {
-            sb.append("| # | 문제 | 위치 | 위험도 |\n|:-:|---|---|---|\n");
             int n = 1;
             for (ReviewFinding f : sorted) {
-                sb.append("| ").append(n++).append(" | ").append(escape(shortTitle(f))).append(" | ")
-                        .append(f.line()).append("번 줄 | ").append(severityLabel(f.severity())).append(" |\n");
+                sb.append(n++).append(". ").append(f.line()).append("번 줄 · ").append(escape(shortTitle(f)))
+                        .append(" · ").append(severityLabel(f.severity())).append('\n');
             }
             sb.append('\n');
         }
@@ -95,54 +94,93 @@ public final class CommentFormatter {
         List<CodeFix> fixes = new ArrayList<>();
         int i = 1;
         for (ReviewFinding f : sorted) {
-            sb.append("---\n\n");
-            sb.append("### ").append(number(i++, sorted.size())).append(escape(shortTitle(f))).append(" · ")
-                    .append(f.line()).append("번 줄 · ").append(severityLabel(f.severity())).append("\n\n");
-
-            sb.append("**🧐 무엇이 문제인가요?**<br>\n").append(oneParagraph(f.explanation())).append("\n\n");
-
-            sb.append("**🛠️ 이렇게 고쳐 보세요**<br>\n");
-            if (f.suggestion() != null && !f.suggestion().isBlank()) {
-                sb.append(oneParagraph(f.suggestion())).append("\n\n");
-            } else {
-                sb.append("아래 용어 풀이와 PR 요약 댓글의 공부 자료를 참고해서 직접 고쳐 보세요.\n\n");
+            if (sorted.size() > 1) {
+                sb.append("---\n\n");
             }
+            sb.append("#### ").append(number(i++, sorted.size())).append(f.line()).append("번 줄 · ")
+                    .append(escape(shortTitle(f))).append(" · ").append(severityLabel(f.severity())).append("\n\n");
 
-            CodeFix fix = f.fix();
+            // 1) 무엇을 어떻게 바꾸는지 한 줄
+            sb.append("**👉 이렇게 바꾸세요:** ").append(howToFix(f)).append("\n\n");
+
+            // 2) 바꿀 코드 (바뀌는 줄만)
+            CodeFix fix = f.fix() == null ? null : f.fix().trimmedAgainst(src);
             if (fix != null && fix.fitsIn(src.length)) {
                 fixes.add(fix);
                 sb.append(fixDiff(src, fix, file));
+                sb.append("<sub>⚠️ AI가 만든 코드예요. 아직 빌드로 확인하지 않았으니, 반영한 뒤 꼭 빌드하고 실행해 보세요.</sub>\n\n");
             } else if (f.line() >= 1 && f.line() <= src.length) {
                 sb.append(problemSnippet(src, f.line(), f.endLine(), file));
-                sb.append("<sub>고친 코드는 자동으로 만들지 못했어요.</sub>\n\n");
+                sb.append("<sub>고친 코드는 자동으로 만들지 못했어요. 위 설명대로 `◀ 여기` 줄을 직접 고쳐 주세요.</sub>\n\n");
             }
 
-            if (LearningGuide.known(f.cwe())) {
-                LearningGuide.Topic t = LearningGuide.topic(f.cwe());
-                sb.append("<details><summary>💡 처음 보는 용어: ").append(t.name()).append("</summary>\n\n")
-                        .append(t.concept()).append(" (`").append(f.cwe()).append("`)\n\n</details>\n\n");
+            // 3) 왜 바꿔야 하는지 (짧게)
+            if (f.explanation() != null && !f.explanation().isBlank()) {
+                sb.append("**🧐 왜 바꿔야 하나요?** ").append(oneParagraph(f.explanation())).append("\n\n");
             }
         }
 
         String suggestion = buildSuggestion(src, start, end, fixes);
         if (suggestion != null) {
-            sb.append("---\n\n### ✅ 한 번에 적용하기\n");
-            sb.append("**Commit suggestion** 버튼을 누르면 위의 고친 코드가 ").append(range(start, end))
-                    .append("에 한꺼번에 들어가요. 반영한 뒤에는 꼭 빌드하고 실행해 보세요.\n\n");
+            sb.append("---\n\n#### ✅ 한 번에 적용하기\n");
+            sb.append("**Commit suggestion** 버튼을 누르면 위의 바꿀 코드가 ").append(range(start, end))
+                    .append("에 한꺼번에 들어가요.\n\n");
             String fence = fence(suggestion);
             sb.append(fence).append("suggestion\n").append(suggestion).append('\n').append(fence).append("\n\n");
         } else if (!fixes.isEmpty()) {
-            sb.append("---\n\n### ✍️ 직접 반영하기\n");
-            sb.append("고친 코드가 이 변경 덩어리 밖까지 이어지거나 길어서 버튼으로는 적용할 수 없어요. ")
-                    .append("위 코드에서 `-` 줄을 지우고 `+` 줄을 넣어 주세요.\n\n");
+            sb.append("<sub>바꿀 코드가 이 변경 덩어리 밖까지 이어지거나 길어서 버튼으로는 적용할 수 없어요. ")
+                    .append("위 코드에서 `-` 줄을 지우고 `+` 줄을 넣어 주세요.</sub>\n\n");
         }
 
         sb.append("<sub>🤖 자동 검토 결과예요. 판정이 틀렸다면 이 댓글에 답글로 알려 주세요. ")
-                .append("공부 자료는 PR 대화 탭의 SecuReview 요약 맨 아래에 있어요.</sub>\n");
+                .append("이번 PR 전체 리뷰와 공부할 거리는 PR 대화 탭 맨 아래 SecuReview 요약에 있어요.</sub>\n");
         for (ReviewFinding f : sorted) {
             sb.append("<!-- securereview-id: ").append(findingKey(f.id(), headSha)).append(" -->\n");
         }
         return sb.toString().stripTrailing();
+    }
+
+    /**
+     * 인라인 댓글이 감쌀 줄 범위. 결과 줄과 (바뀌는 줄만 남긴) 고친 코드 범위를 모두 덮는 가장 작은 범위를
+     * Hunk의 첫 추가 줄~마지막 추가 줄 안으로 자른다. GitHub는 diff 안의 줄에만 댓글을 받기 때문이다.
+     *
+     * @return {시작 줄, 끝 줄}
+     */
+    public static int[] focusRange(List<ReviewFinding> findings, String source, int hunkStart, int hunkEnd) {
+        String[] src = source == null ? new String[0] : source.split("\r?\n", -1);
+        int lo = Integer.MAX_VALUE;
+        int hi = Integer.MIN_VALUE;
+        for (ReviewFinding f : findings) {
+            lo = Math.min(lo, f.line());
+            hi = Math.max(hi, Math.max(f.line(), f.endLine()));
+            CodeFix fix = f.fix() == null ? null : f.fix().trimmedAgainst(src);
+            if (fix != null && fix.fitsIn(src.length)) {
+                // 넣기만 하는 수정은 넣을 자리 바로 앞 줄까지 덮어야 suggestion으로 표현할 수 있다
+                lo = Math.min(lo, fix.isInsertion() ? fix.startLine() - 1 : fix.startLine());
+                hi = Math.max(hi, fix.isInsertion() ? fix.startLine() - 1 : fix.endLine());
+            }
+        }
+        if (lo == Integer.MAX_VALUE) {
+            return new int[] {hunkStart, hunkEnd};
+        }
+        int start = Math.max(hunkStart, Math.min(lo, hunkEnd));
+        int end = Math.min(hunkEnd, Math.max(hi, start));
+        return new int[] {start, end};
+    }
+
+    /** 검토기가 고치는 방법을 주지 않았을 때 쓰는 취약점별 기본 안내 (한 줄) */
+    private static final Map<String, String> DEFAULT_FIX = Map.of(
+            "CWE-89", "SQL을 문자열 `+`로 잇지 말고, `PreparedStatement`의 `?` 자리에 값을 따로 넣으세요.",
+            "CWE-78", "명령을 문자열 하나로 만들지 말고, `ProcessBuilder`에 명령과 인자를 하나씩 나눠 넘기세요.",
+            "CWE-22", "받은 파일 이름을 그대로 경로에 쓰지 말고, 정해 둔 폴더 안을 가리키는지 확인한 뒤 쓰세요.",
+            "CWE-79", "받은 값을 HTML에 그대로 쓰지 말고, 화면에 내보내기 전에 HTML 이스케이프하세요.",
+            "CWE-798", "비밀번호·키를 코드에 직접 적지 말고, 환경 변수나 비밀값 저장소에서 읽어 오세요.");
+
+    private static String howToFix(ReviewFinding f) {
+        if (f.suggestion() != null && !f.suggestion().isBlank()) {
+            return oneParagraph(f.suggestion());
+        }
+        return DEFAULT_FIX.getOrDefault(f.cwe(), "아래 `◀ 여기` 줄에서 바깥 입력이 그대로 쓰이지 않게 고쳐 주세요.");
     }
 
     static String fixDiff(String[] src, CodeFix fix) {
@@ -310,8 +348,9 @@ public final class CommentFormatter {
     // ---------- 결과 요약 댓글 ----------
 
     /**
-     * PR 대화 탭의 결과 요약. 순서: 한 줄 결론 → 찾은 문제 목록(Hunk 단위, 줄 댓글로 안내) → 주의할 점
-     * → 통계·나머지 목록(접어 둠) → 공부하면 좋은 것(PR 단위, 맨 마지막)
+     * PR 대화 탭의 결과 요약 (PR 단위 리뷰). 변경 덩어리 댓글(Hunk 단위 리뷰)보다 뒤에 달린다.
+     * 순서: 한 줄 결론 → 고칠 곳 한눈에 보기(바꿀 코드는 Hunk 댓글로 안내) → 주의할 점
+     * → 이번 PR로 공부하면 좋은 것·앞으로의 습관 → 판정 불가·오탐·통계(접어 둠)
      */
     public static String summary(ReviewReport r, String headSha) {
         StringBuilder sb = new StringBuilder();
@@ -325,15 +364,15 @@ public final class CommentFormatter {
                     .append("\n> 아래 \"문제를 찾지 못했어요\"는 **안전하다는 뜻이 아니에요**. Actions 탭의 정적 분석 단계 로그를 확인해 주세요.\n\n");
         }
 
-        // 1) 한 줄 결론
+        // 1) 한 줄 결론과 "고칠 코드는 Hunk 댓글에 있다"는 안내
         if (r.totalHunks == 0) {
             sb.append("검토할 Java 변경이 없어요.\n\n");
         } else if (totalTp > 0) {
-            sb.append("**보안 문제 ").append(totalTp).append("건**을 찾았어요.");
+            sb.append("이번 PR에서 **고칠 곳 ").append(totalTp).append("곳**을 찾았어요.");
             if (!r.inline.isEmpty()) {
-                sb.append(" **Files changed** 탭의 줄 댓글에 고치는 방법을 적어 두었어요.");
+                sb.append(" 어떤 코드를 어떻게 바꾸면 되는지는 **Files changed** 탭의 변경 덩어리 댓글에 코드로 달아 두었어요.");
             }
-            sb.append("\n\n");
+            sb.append(" 이 댓글은 PR 전체를 보고 정리한 리뷰예요.\n\n");
         } else if (r.failed.isEmpty() && !r.undecided.isEmpty()) {
             sb.append("확실한 보안 문제는 찾지 못했지만, **판정하지 못한 경고가 ").append(r.undecided.size())
                     .append("건** 있어요. 아래 ⚪ 목록을 열어 직접 확인해 주세요.\n\n");
@@ -343,16 +382,15 @@ public final class CommentFormatter {
             sb.append("보안 문제는 찾지 못했지만, 검토하지 못한 변경이 있어요.\n\n");
         }
 
-        // 2) 찾은 문제 (Hunk 단위). 줄 댓글로 가는 안내를 맨 위에
+        // 2) 고칠 곳 한눈에 보기 (Hunk 댓글로 가는 목록)
         if (totalTp > 0) {
-            sb.append("### 🔴 찾은 문제\n\n");
-            sb.append("| # | 문제 | 위치 | 위험도 | 어디서 보나요 |\n|:-:|---|---|---|---|\n");
+            sb.append("### 🔴 고칠 곳 한눈에 보기\n\n");
             int n = 1;
             for (Placed p : r.inline) {
-                findingRow(sb, n++, p, "Files changed 탭 줄 댓글");
+                findingLine(sb, n++, p, "변경 덩어리 댓글에 바꿀 코드가 있어요");
             }
             for (Placed p : r.unplaced) {
-                findingRow(sb, n++, p, "아래 🟠 설명");
+                findingLine(sb, n++, p, "줄 댓글을 달지 못해 아래 🟠에 적었어요");
             }
             sb.append('\n');
         }
@@ -383,7 +421,10 @@ public final class CommentFormatter {
             sb.append('\n');
         }
 
-        // 4) 나머지는 접어 둔다
+        // 4) PR 단위 리뷰: 이번 PR로 공부하면 좋은 것, 앞으로의 습관
+        learning(sb, r);
+
+        // 5) 나머지(판정 불가·오탐·통계)는 맨 아래에 접어 둔다
         if (!r.undecided.isEmpty()) {
             details(sb, "⚪ 판정 불가 " + r.undecided.size() + "건 (사람이 확인해 주세요)", r.undecided);
         }
@@ -416,9 +457,6 @@ public final class CommentFormatter {
         }
         sb.append("</details>\n\n");
 
-        // 5) PR 단위 이야기(공부거리)는 맨 마지막
-        learning(sb, r);
-
         sb.append("<sub>");
         if (!r.staticTools.isEmpty()) {
             sb.append("정적 분석 `").append(escape(String.join(", ", r.staticTools))).append("` · ");
@@ -433,11 +471,11 @@ public final class CommentFormatter {
         return sb.toString();
     }
 
-    private static void findingRow(StringBuilder sb, int n, Placed p, String where) {
+    private static void findingLine(StringBuilder sb, int n, Placed p, String where) {
         ReviewFinding f = p.finding();
-        sb.append("| ").append(n).append(" | ").append(escape(shortTitle(f))).append(" | `")
-                .append(escape(fileName(p.hunk().filePath()))).append("` ").append(f.line()).append("번 줄 | ")
-                .append(severityLabel(f.severity())).append(" | ").append(where).append(" |\n");
+        sb.append(n).append(". `").append(escape(fileName(p.hunk().filePath()))).append("` ").append(f.line())
+                .append("번 줄 · ").append(escape(shortTitle(f))).append(" · ").append(severityLabel(f.severity()))
+                .append(" — ").append(where).append('\n');
     }
 
     /** 요약 맨 끝: 이번 PR에서 나온 취약점 종류별 공부거리와 앞으로의 습관 */
