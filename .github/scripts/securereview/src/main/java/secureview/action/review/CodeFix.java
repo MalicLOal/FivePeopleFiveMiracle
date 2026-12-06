@@ -32,7 +32,7 @@ public record CodeFix(int startLine, int endLine, String code) {
         if (!fitsIn(src.length) || isInsertion()) {
             return this;
         }
-        String[] neu = code.split("\r?\n", -1);
+        String[] neu = reindent(src, code.split("\r?\n", -1));
         int oldFrom = startLine;
         int oldTo = endLine;
         int newFrom = 0;
@@ -58,6 +58,45 @@ public record CodeFix(int startLine, int endLine, String code) {
             return this;
         }
         return new CodeFix(oldFrom, oldTo, kept);
+    }
+
+    /**
+     * LLM은 고친 함수를 맨 앞 칸부터 쓰는 일이 많다. 그대로 넣으면 들여쓰기가 깨지고, 안 바뀐 줄도 바뀐 줄로 보인다.
+     * 원래 범위의 첫 코드 줄과 고친 코드의 첫 코드 줄의 들여쓰기를 비교해, 모자란 만큼 모든 줄 앞에 채워 넣는다.
+     * 고친 코드 안의 상대적인 들여쓰기(함수 몸통이 한 단계 더 들어간 것 등)는 그대로 둔다.
+     */
+    private String[] reindent(String[] src, String[] neu) {
+        String origIndent = null;
+        for (int l = startLine; l <= endLine && origIndent == null; l++) {
+            if (!src[l - 1].isBlank()) {
+                origIndent = leading(src[l - 1]);
+            }
+        }
+        String fixIndent = null;
+        for (String line : neu) {
+            if (!line.isBlank()) {
+                fixIndent = leading(line);
+                break;
+            }
+        }
+        if (origIndent == null || fixIndent == null || origIndent.length() <= fixIndent.length()
+                || !origIndent.startsWith(fixIndent)) {
+            return neu;
+        }
+        String pad = origIndent.substring(fixIndent.length());
+        String[] out = new String[neu.length];
+        for (int i = 0; i < neu.length; i++) {
+            out[i] = neu[i].isBlank() ? neu[i] : pad + neu[i];
+        }
+        return out;
+    }
+
+    private static String leading(String line) {
+        int i = 0;
+        while (i < line.length() && (line.charAt(i) == ' ' || line.charAt(i) == '\t')) {
+            i++;
+        }
+        return line.substring(0, i);
     }
 
     private static boolean same(String a, String b) {
