@@ -129,11 +129,11 @@ Spring에 묶이지 않은 Java 17 코드라 `@Bean`으로 등록하거나 `new`
 
 ### 준비
 
-1. Ollama를 실행하고 모델을 받는다: `ollama pull qwen2.5-coder:7b`
-2. 서버 시작 때 `warmUp()`을 한 번 호출한다. 약 18초 걸리고, 호출하지 않으면 첫 판정이 그만큼 느려진다.
+1. 환경 변수 `SR_LLM_API_KEY`에 외부 API 키를 넣는다. 주소와 모델은 기본값(Groq, `openai/gpt-oss-120b`)을 쓰고, 바꾸려면 `SR_LLM_BASE_URL`, `SR_LLM_MODEL`을 넣는다 (README).
+2. 시작 때 `warmUp()`을 한 번 호출해 연결을 확인한다. 로컬 Ollama를 쓰려면 `new OllamaClient()`로 바꾸고, 이때 `warmUp()`은 약 18초 걸린다.
 
 ```java
-OllamaClient llm = new OllamaClient();
+OpenAiCompatibleClient llm = OpenAiCompatibleClient.fromEnv(Duration.ofMinutes(2));
 llm.warmUp();
 ContextExtractor extractor = new ContextExtractor();
 VerdictService verdicts = new VerdictService(llm);

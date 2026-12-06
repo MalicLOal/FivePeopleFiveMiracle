@@ -19,8 +19,9 @@ import java.util.function.BooleanSupplier;
 /**
  * API 명세의 LLM 서버 내부 API: POST /internal/judge, GET /internal/health.
  * PR 헝크 검토: POST /internal/review-hunk (docs/HUNK_CODE_REVIEW_DESIGN.md).
- * 환경 변수: SR_INTERNAL_KEY(필수), SR_LLM_HOST(기본 127.0.0.1, 배포 때 VPN 주소), SR_LLM_PORT(기본 8081), OLLAMA_URL.
- * 외부 API: SR_LLM_PROVIDER=openai, SR_LLM_BASE_URL(필수), SR_LLM_MODEL(필수), SR_LLM_API_KEY.
+ * 환경 변수: SR_INTERNAL_KEY(필수), SR_LLM_HOST(기본 127.0.0.1, 배포 때 VPN 주소), SR_LLM_PORT(기본 8081).
+ * LLM(기본): OpenAI 형식 외부 API. SR_LLM_API_KEY, SR_LLM_BASE_URL(기본 Groq), SR_LLM_MODEL(기본 openai/gpt-oss-120b).
+ * 로컬 Ollama /api/generate를 쓰려면 SR_LLM_PROVIDER=ollama, OLLAMA_URL.
  * Ollama /v1을 쓸 때는 Ollama 쪽에 OLLAMA_CONTEXT_LENGTH=8192, OLLAMA_KEEP_ALIVE=24h를 설정한다(README 참고).
  */
 public final class LlmServer {
@@ -93,7 +94,7 @@ public final class LlmServer {
             } catch (IOException e) {
                 throw e;
             } catch (LlmUnavailableException e) {
-                error(exchange, 503, "INTERNAL_ERROR", "LLM을 사용할 수 없습니다. Ollama 실행 여부를 확인하세요.");
+                error(exchange, 503, "INTERNAL_ERROR", "LLM을 사용할 수 없습니다. LLM API 주소와 키, 응답 시간을 확인하세요.");
             } catch (RuntimeException e) {
                 e.printStackTrace();
                 error(exchange, 500, "INTERNAL_ERROR", "서버 오류가 발생했습니다.");
@@ -165,18 +166,17 @@ public final class LlmServer {
         BooleanSupplier available;
         Runnable warmUp;
         String target;
-        if ("openai".equals(System.getenv("SR_LLM_PROVIDER"))) {
-            String baseUrl = System.getenv("SR_LLM_BASE_URL");
-            String apiKey = System.getenv("SR_LLM_API_KEY");
-            model = System.getenv("SR_LLM_MODEL");
-            if (baseUrl == null || baseUrl.isBlank() || model == null || model.isBlank()) {
-                System.err.println("SR_LLM_PROVIDER=openai이면 SR_LLM_BASE_URL과 SR_LLM_MODEL을 설정하세요.");
+        if (!"ollama".equals(System.getenv("SR_LLM_PROVIDER"))) {
+            OpenAiCompatibleClient api = OpenAiCompatibleClient.fromEnv(Duration.ofMinutes(2));
+            if (!api.hasApiKey() && api.baseUrl().equals(OpenAiCompatibleClient.DEFAULT_BASE_URL)) {
+                System.err.println("환경 변수 SR_LLM_API_KEY를 설정하세요. 로컬 Ollama를 쓰려면 SR_LLM_PROVIDER=ollama.");
                 System.exit(1);
             }
-            client = new OpenAiCompatibleClient(baseUrl, apiKey, model, Duration.ofMinutes(2));
+            client = api;
+            model = api.model();
             available = () -> true;
-            warmUp = new OpenAiCompatibleClient(baseUrl, apiKey, model, Duration.ofMinutes(10))::warmUp;
-            target = "외부 API " + baseUrl + ", 모델 " + model;
+            warmUp = OpenAiCompatibleClient.fromEnv(Duration.ofMinutes(10))::warmUp;
+            target = "외부 API " + api.baseUrl() + ", 모델 " + model;
         } else {
             OllamaClient ollamaClient = new OllamaClient(ollama, OllamaClient.DEFAULT_MODEL, Duration.ofMinutes(2));
             client = ollamaClient;

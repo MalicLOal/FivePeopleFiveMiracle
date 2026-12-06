@@ -166,4 +166,15 @@ class OpenAiCompatibleClientTest {
         c.generateJson("p");
         assertEquals(2468, c.tokensUsed());
     }
+
+    @Test
+    void defaultIsGroqGptOss() {
+        assertEquals("https://api.groq.com/openai/v1", OpenAiCompatibleClient.DEFAULT_BASE_URL);
+        assertEquals("openai/gpt-oss-120b", OpenAiCompatibleClient.DEFAULT_MODEL);
+        OpenAiCompatibleClient c = new OpenAiCompatibleClient(OpenAiCompatibleClient.DEFAULT_BASE_URL, " ",
+                OpenAiCompatibleClient.DEFAULT_MODEL, Duration.ofSeconds(1));
+        assertEquals(OpenAiCompatibleClient.DEFAULT_BASE_URL, c.baseUrl());
+        assertFalse(c.hasApiKey());
+        assertTrue(new OpenAiCompatibleClient("http://localhost:11434/v1", "k", "m", Duration.ofSeconds(1)).hasApiKey());
+    }
 }

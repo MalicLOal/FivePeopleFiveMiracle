@@ -2,6 +2,12 @@
 
 모든 버전은 Git 태그로 남아 있다. 특정 버전을 보려면 `git checkout v0.1.0`을 실행한다.
 
+## v1.3.1 (2026-12-06) — OpenAI 형식 외부 API를 기본으로
+- `SR_LLM_PROVIDER`가 없어도 OpenAI 형식 외부 API(`OpenAiCompatibleClient`)를 쓴다. 주소·모델 기본값은 Groq, `openai/gpt-oss-120b`라서 `SR_LLM_API_KEY`만 넣으면 된다. 로컬 Ollama는 `SR_LLM_PROVIDER=ollama`
+- `SR_LLM_PROVIDER=openai`와 기존 변수는 그대로 동작한다
+- `Eval`, `FixEval`, `Demo`도 같은 외부 API를 쓴다. `SpeedBench`(로컬 7B 속도 측정)는 Ollama 그대로
+- LLM 연결 실패(503) 안내 문구에서 Ollama 전용 표현을 뺐다
+
 ## v1.3.0 (2026-11-26, 로컬) — GitHub Action 전환
 - **LLM 연결 방식 추가:** OpenAI 형식 `/chat/completions`를 부르는 `OpenAiCompatibleClient`. `SR_LLM_PROVIDER=openai`로 켠다. OpenAI, Groq, Ollama `/v1` 모두 연결된다 (README)
 - **PR 헝크 검토 API `POST /internal/review-hunk`** (`HunkReviewService`, `docs/TEAM_API.md`): 헝크에 걸린 경고를 기존 판정 로직으로 판정한다. 시간은 경고 한 건 30초에서 **PR 전체 예산(최대 45초)**으로 바꿨다. 진짜 취약점에는 남은 시간으로 설명과 수정 방향을 만든다
