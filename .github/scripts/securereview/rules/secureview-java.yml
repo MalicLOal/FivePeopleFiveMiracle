@@ -43,10 +43,29 @@ rules:
               - pattern: (Runtime $R).exec($CMD, ...)
           - pattern-not: Runtime.getRuntime().exec("...", ...)
           - pattern-not: (Runtime $R).exec("...", ...)
+      # ProcessBuilder: 프로그램 이름(첫 인자)이 상수가 아니면 위험하다 (리스트·배열 하나로 넘겨도 여기 걸린다).
+      # 프로그램 이름은 상수이고 인자만 나눠 넘기는 것은 OWASP가 권하는 안전한 방법이라 잡지 않는다.
+      # (12/6 진짜 모델 시험: 이 안전한 수정안까지 잡아서, 수정안 자동 검사가 올바른 수정을 "새 경고"로 거절했다)
       - patterns:
           - pattern-either:
-              - pattern: new ProcessBuilder(..., $ARG, ...)
-              - pattern: (ProcessBuilder $PB).command(..., $ARG, ...)
+              - pattern: new ProcessBuilder($CMD, ...)
+              - pattern: (ProcessBuilder $PB).command($CMD, ...)
+          - metavariable-pattern:
+              metavariable: $CMD
+              patterns:
+                - pattern-not: |
+                    "..."
+      # 셸을 거치면(sh -c, cmd /c 등) 뒤에 오는 문자열 하나가 통째로 명령이 되므로, 그 값이 상수가 아니면 위험하다
+      - patterns:
+          - pattern-either:
+              - pattern: new ProcessBuilder($SH, $FLAG, ..., $ARG, ...)
+              - pattern: (ProcessBuilder $PB).command($SH, $FLAG, ..., $ARG, ...)
+          - metavariable-regex:
+              metavariable: $SH
+              regex: ^"(sh|bash|zsh|/bin/sh|/bin/bash|/usr/bin/env|cmd|cmd\.exe|powershell|powershell\.exe|pwsh)"$
+          - metavariable-regex:
+              metavariable: $FLAG
+              regex: ^"(-c|/c|/C|-Command|-command)"$
           - metavariable-pattern:
               metavariable: $ARG
               patterns:

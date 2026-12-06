@@ -18,6 +18,9 @@ public interface GitHubClient {
     /** PR 대화 탭 댓글 중 marker가 들어 있는 것의 id */
     Optional<Long> findIssueComment(String marker) throws GitHubException;
 
+    /** marker가 들어 있는 PR 대화 댓글의 본문 (반영률 계산에 지난 요약을 읽을 때 쓴다) */
+    Optional<String> findIssueCommentBody(String marker) throws GitHubException;
+
     long createIssueComment(String body) throws GitHubException;
 
     void updateIssueComment(long commentId, String body) throws GitHubException;

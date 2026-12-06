@@ -16,6 +16,8 @@ import secureview.action.diff.HunkFilter;
 import secureview.action.review.CodeFix;
 import secureview.action.review.ResultValidator.Placed;
 import secureview.action.review.ReviewFinding;
+import secureview.action.validation.AdoptionTracker;
+import secureview.action.validation.FixChecker;
 
 /**
  * 댓글 본문 만들기. 읽는 사람은 초급 개발자라서 해요체로, 전문 용어는 풀어서 쓴다.
@@ -85,6 +87,12 @@ public final class CommentFormatter {
      */
     public static String hunkBody(List<ReviewFinding> findings, String source, int start, int end, String headSha,
                                   String filePath, int part, int parts) {
+        return hunkBody(findings, source, start, end, headSha, filePath, part, parts, Map.of());
+    }
+
+    /** @param checks 결과 id별 AI 수정안 검사 결과 (문법·Semgrep 재검사). 없으면 검사하지 않은 것으로 본다 */
+    public static String hunkBody(List<ReviewFinding> findings, String source, int start, int end, String headSha,
+                                  String filePath, int part, int parts, Map<String, FixChecker.Check> checks) {
         String[] src = source == null ? new String[0] : source.split("\r?\n", -1);
         List<ReviewFinding> sorted = findings.stream().sorted(Comparator.comparingInt(ReviewFinding::line)).toList();
         String file = filePath == null ? "" : "`" + fileName(filePath) + "` ";
@@ -122,10 +130,22 @@ public final class CommentFormatter {
             if (fix != null && fix.fitsIn(src.length)) {
                 fixes.add(fix);
                 sb.append(fixDiff(src, fix, file));
-                sb.append("<sub>⚠️ AI가 만든 코드예요. 아직 빌드로 확인하지 않았으니, 반영한 뒤 꼭 빌드하고 실행해 보세요.</sub>\n\n");
+                FixChecker.Check check = checks.getOrDefault(f.id(), FixChecker.Check.NOT_CHECKED);
+                if (check.status() == FixChecker.Status.PASSED) {
+                    sb.append("<sub>✅ **자동 검사 통과**: 이 코드를 끼워 넣고 Java 문법 검사와 정적 분석(Semgrep)을 다시 돌려 봤더니, ")
+                            .append("이 경고가 사라지고 새 경고도 생기지 않았어요. 그래도 반영한 뒤 빌드·실행은 꼭 해 보세요.</sub>\n\n");
+                } else {
+                    sb.append("<sub>⚠️ AI가 만든 코드예요. 아직 빌드로 확인하지 않았으니, 반영한 뒤 꼭 빌드하고 실행해 보세요.</sub>\n\n");
+                }
             } else if (f.line() >= 1 && f.line() <= src.length) {
                 sb.append(problemSnippet(src, f.line(), f.endLine(), file));
-                sb.append("<sub>고친 코드는 자동으로 만들지 못했어요. 위 설명대로 `◀ 여기` 줄을 직접 고쳐 주세요.</sub>\n\n");
+                FixChecker.Check check = checks.getOrDefault(f.id(), FixChecker.Check.NOT_CHECKED);
+                if (check.status() == FixChecker.Status.FAILED) {
+                    sb.append("<sub>🚫 AI가 고친 코드를 만들었지만 자동 검사(Java 문법·정적 분석 재검사)를 통과하지 못해 숨겼어요 (")
+                            .append(escape(check.reason())).append("). 위 설명대로 `◀ 여기` 줄을 직접 고쳐 주세요.</sub>\n\n");
+                } else {
+                    sb.append("<sub>고친 코드는 자동으로 만들지 못했어요. 위 설명대로 `◀ 여기` 줄을 직접 고쳐 주세요.</sub>\n\n");
+                }
             }
 
             // 3) 왜 바꿔야 하는지 (짧게)
@@ -434,6 +454,9 @@ public final class CommentFormatter {
             sb.append("보안 문제는 찾지 못했지만, 검토하지 못한 변경이 있어요.\n\n");
         }
 
+        // 1-1) 반영률: 지난 리뷰에서 알려 준 곳을 이번 커밋에서 얼마나 고쳤는지
+        adoption(sb, r);
+
         // 2) 고칠 곳 한눈에 보기 (Hunk 댓글로 가는 목록)
         if (totalTp > 0) {
             sb.append("### 🔴 고칠 곳 한눈에 보기\n\n");
@@ -487,6 +510,10 @@ public final class CommentFormatter {
         sb.append("| 항목 | 수 |\n|---|---|\n");
         sb.append("| 검토한 변경 덩어리(Hunk) | ").append(r.reviewedHunks).append(" / ").append(r.totalHunks).append(" |\n");
         sb.append("| 🔴 문제 (줄 댓글) | ").append(r.inline.size()).append(" |\n");
+        if (r.fixCheckEnabled) {
+            sb.append("| ✅ 자동 검사 통과한 수정안 | ").append(r.fixesPassed).append(" |\n");
+            sb.append("| 🚫 자동 검사 실패로 숨긴 수정안 | ").append(r.fixesHidden).append(" |\n");
+        }
         if (!r.unplaced.isEmpty()) {
             sb.append("| 🟠 문제 (줄 댓글 못 담) | ").append(r.unplaced.size()).append(" |\n");
         }
@@ -519,8 +546,37 @@ public final class CommentFormatter {
             sb.append(" · 이미 단 댓글 ").append(r.duplicateInline).append("건은 다시 달지 않음");
         }
         sb.append("</sub>\n");
+        if (!r.adoptionMarkers.isEmpty()) {
+            sb.append(r.adoptionMarkers).append('\n');
+        }
         sb.append(STATUS_MARKER);
         return sb.toString();
+    }
+
+    /** 반영률 한 덩어리. 지난 리뷰가 없거나 비교할 수 없으면 아무것도 쓰지 않는다 */
+    private static void adoption(StringBuilder sb, ReviewReport r) {
+        AdoptionTracker.Outcome a = r.adoption;
+        if (a == null || a.proposed() == 0) {
+            return;
+        }
+        String prev = a.previousCommit().length() > 7 ? a.previousCommit().substring(0, 7) : a.previousCommit();
+        sb.append("### 📈 지난 리뷰 반영률\n\n");
+        sb.append("지난 커밋 `").append(prev).append("`에서 알려 드린 고칠 곳 ").append(a.proposed()).append("곳 중 ");
+        if (a.resolved() + a.remaining() == 0) {
+            sb.append("이번 커밋에서 확인할 수 있는 곳이 없었어요.");
+        } else if (a.resolved() == 0) {
+            sb.append("**아직 고친 곳이 없어요.** 줄 댓글의 바꿀 코드를 참고해 하나씩 고쳐 보세요.");
+        } else if (a.remaining() == 0) {
+            sb.append("**").append(a.resolved()).append("곳을 모두 고쳤어요! 🎉**");
+        } else {
+            sb.append("**").append(a.resolved()).append("곳을 고쳤어요 (반영률 ")
+                    .append(Math.round(a.rate())).append("%)**.");
+            sb.append(" 남은 ").append(a.remaining()).append("곳은 아래 목록과 줄 댓글을 다시 봐 주세요.");
+        }
+        if (a.unknown() > 0) {
+            sb.append(" (").append(a.unknown()).append("곳은 파일이 이번 PR에서 빠져 확인하지 못했어요)");
+        }
+        sb.append("\n\n<sub>정적 분석(Semgrep)으로 같은 경고가 이번 커밋에도 남아 있는지 비교한 결과예요.</sub>\n\n");
     }
 
     private static void findingLine(StringBuilder sb, int n, Placed p, String where) {

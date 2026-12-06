@@ -70,5 +70,6 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         SR_REVIEWER: ${{ inputs.llm-api-key != '' && 'llm-server' || 'fake' }}
         SR_SARIF: ${{ runner.temp }}/semgrep.sarif
+        SR_SEMGREP_RULES: ${{ inputs.semgrep-config != '' && inputs.semgrep-config || format('{0}/.github/scripts/securereview/rules/secureview-java.yml', github.action_path) }}
         SR_REVIEW_BUDGET_SEC: ${{ inputs.review-budget-sec }}
       run: ./gradlew --no-daemon --quiet run --args="github"
