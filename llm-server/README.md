@@ -92,6 +92,28 @@ curl.exe -H "X-Internal-Key: 비밀값" -H "Content-Type: application/json" --da
 - 분당 한도에 걸리면 알려 준 시간만큼 기다렸다 다시 보낸다. 1분 넘게 기다려야 하면(하루 한도 등) 그 경고는 `UNDECIDED`이고, 응답의 `rateLimited`가 `true`가 된다.
 - 무료 서비스는 모델이 없어질 수 있다(`llama-3.3-70b-versatile`은 이미 없다). `404 model_not_found`가 나면 `curl.exe -H "Authorization: Bearer 키" https://api.groq.com/openai/v1/models`로 목록을 보고 `SR_LLM_MODEL`을 바꾼다.
 
+### OpenAI API로 실행 (유료)
+
+코드는 고치지 않는다. 값 3개만 바꾸면 Groq 대신 OpenAI를 부른다. OpenAI는 결제 수단이 필요하고 쓴 만큼 요금이 나간다.
+
+| 값 | 넣을 내용 |
+|---|---|
+| `SR_LLM_API_KEY` | OpenAI 키 |
+| `SR_LLM_BASE_URL` | `https://api.openai.com/v1` |
+| `SR_LLM_MODEL` | OpenAI 모델 이름 (예: `gpt-4.1-mini`). Groq처럼 앞에 `openai/`를 붙이지 않는다 |
+
+- **GitHub Actions:** 저장소 Settings → Secrets and variables → Actions에서 Secrets에 `LLM_API_KEY`, Variables에 `SR_LLM_BASE_URL`, `SR_LLM_MODEL`을 넣는다. 두 Variables를 비우면 무료 Groq `openai/gpt-oss-120b`를 쓴다.
+- **직접 실행 (PowerShell):** 위 "무료 외부 API(Groq)로 실행"과 같고, 변수만 아래처럼 넣는다.
+
+```powershell
+$env:SR_LLM_API_KEY = 'OpenAI 키'
+$env:SR_LLM_BASE_URL = 'https://api.openai.com/v1'
+$env:SR_LLM_MODEL = 'gpt-4.1-mini'
+```
+
+- 요청에 `temperature: 0.1`과 JSON 스키마 형식을 넣으므로, 둘 다 받는 일반 채팅 모델을 고른다. 추론형 모델은 `temperature`를 바꾸면 400 오류가 날 수 있다.
+- OpenAI로 실제 PR을 돌려 본 적은 아직 없다. 처음 쓸 때 판정 요청을 한 번 보내 확인한다.
+
 ### 로컬 Ollama로 실행
 
 ```powershell
