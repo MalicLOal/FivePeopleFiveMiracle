@@ -564,6 +564,8 @@ public final class CommentFormatter {
         sb.append("지난 커밋 `").append(prev).append("`에서 알려 드린 고칠 곳 ").append(a.proposed()).append("곳 중 ");
         if (a.resolved() + a.remaining() == 0) {
             sb.append("이번 커밋에서 확인할 수 있는 곳이 없었어요.");
+        } else if (a.resolved() == 0) {
+            sb.append("**아직 고친 곳이 없어요.** 줄 댓글의 바꿀 코드를 참고해 하나씩 고쳐 보세요.");
         } else if (a.remaining() == 0) {
             sb.append("**").append(a.resolved()).append("곳을 모두 고쳤어요! 🎉**");
         } else {
