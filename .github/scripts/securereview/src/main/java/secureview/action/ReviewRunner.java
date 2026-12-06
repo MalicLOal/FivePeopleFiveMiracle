@@ -234,17 +234,23 @@ public final class ReviewRunner {
         int findingCount = 0;
         for (List<Placed> items : byHunk.values()) {
             Hunk hunk = items.get(0).hunk();
-            int start = hunk.addedLines().get(0).line();
-            int end = hunk.addedLines().get(hunk.addedLines().size() - 1).line();
+            int hunkStart = hunk.addedLines().get(0).line();
+            int hunkEnd = hunk.addedLines().get(hunk.addedLines().size() - 1).line();
             List<ReviewFinding> findings = items.stream().map(Placed::finding).toList();
-            String body = CommentFormatter.hunkBody(findings, report.sourceByHunk.get(hunk.id()), start, end, pr.headSha(),
-                    hunk.filePath());
+            String source = report.sourceByHunk.get(hunk.id());
+            // 댓글 범위는 Hunk 전체가 아니라 실제로 고칠 줄만 감싼다. 그래야 화면에서 그 줄만 강조되고,
+            // "한 번에 적용하기"도 바뀌는 줄만 다시 쓴다. 범위는 Hunk 안(첫 추가 줄~마지막 추가 줄)으로 제한한다
+            int[] range = CommentFormatter.focusRange(findings, source, hunkStart, hunkEnd);
+            int start = range[0];
+            int end = range[1];
+            String body = CommentFormatter.hunkBody(findings, source, start, end, pr.headSha(), hunk.filePath());
             posts.add(new HunkPost(hunk, items, new InlineComment(hunk.filePath(), start, end, body)));
             findingCount += items.size();
         }
 
-        String reviewBody = "SecuReview가 변경 덩어리 " + posts.size() + "곳에서 보안 문제 " + findingCount + "건을 찾았어요. "
-                + "각 댓글에 고친 코드가 들어 있어요. 전체 요약과 공부할 거리는 PR 대화 탭의 SecuReview 댓글을 보세요.";
+        String reviewBody = "SecuReview: 변경 덩어리 " + posts.size() + "곳에 고칠 곳 " + findingCount + "곳을 달았어요. "
+                + "각 댓글 맨 위에 어떤 코드를 어떻게 바꾸면 되는지 있어요. "
+                + "이번 PR 전체 리뷰와 공부할 거리는 맨 아래 SecuReview 요약 댓글에 있어요.";
         try {
             gh.createReview(pr.headSha(), reviewBody, posts.stream().map(HunkPost::comment).toList());
             report.postedInline = findingCount;

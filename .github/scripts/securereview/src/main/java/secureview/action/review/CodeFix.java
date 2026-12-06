@@ -20,6 +20,50 @@ public record CodeFix(int startLine, int endLine, String code) {
         return endLine == startLine - 1;
     }
 
+    /**
+     * 앞뒤로 원래 코드와 똑같은 줄을 잘라 낸, 실제로 바뀌는 줄만 남긴 수정안.
+     * LLM 서버는 경고가 든 함수 전체를 다시 써서 보내므로, 그대로 보여 주면 바뀌지 않은 줄까지 모두 {@code -}/{@code +}로 나와
+     * "어디를 어떻게 바꾸는지"가 안 보인다. 줄 끝 공백 차이는 같은 줄로 본다.
+     *
+     * @param src head 파일의 줄들
+     * @return 잘라 낸 수정안. 파일 범위를 벗어나면 그대로, 바뀌는 줄이 하나도 없으면 null
+     */
+    public CodeFix trimmedAgainst(String[] src) {
+        if (!fitsIn(src.length) || isInsertion()) {
+            return this;
+        }
+        String[] neu = code.split("\r?\n", -1);
+        int oldFrom = startLine;
+        int oldTo = endLine;
+        int newFrom = 0;
+        int newTo = neu.length - 1;
+        while (oldFrom <= oldTo && newFrom <= newTo && same(src[oldFrom - 1], neu[newFrom])) {
+            oldFrom++;
+            newFrom++;
+        }
+        while (oldTo >= oldFrom && newTo >= newFrom && same(src[oldTo - 1], neu[newTo])) {
+            oldTo--;
+            newTo--;
+        }
+        if (oldFrom > oldTo && newFrom > newTo) {
+            return null;
+        }
+        String kept = newFrom > newTo ? "" : String.join("\n", java.util.Arrays.copyOfRange(neu, newFrom, newTo + 1));
+        if (oldFrom > oldTo) {
+            // 지우는 줄 없이 넣기만 하는 경우: oldFrom번 줄 바로 앞에 들어간다
+            return new CodeFix(oldFrom, oldFrom - 1, kept);
+        }
+        if (newFrom > newTo) {
+            // 넣는 줄 없이 지우기만 하는 경우는 보여 주기 어려우므로 원래 수정안을 그대로 둔다
+            return this;
+        }
+        return new CodeFix(oldFrom, oldTo, kept);
+    }
+
+    private static boolean same(String a, String b) {
+        return a.stripTrailing().equals(b.stripTrailing());
+    }
+
     /** 줄 번호가 앞뒤가 맞고 파일 안에 있는지 */
     public boolean fitsIn(int fileLineCount) {
         if (code == null || startLine < 1) {

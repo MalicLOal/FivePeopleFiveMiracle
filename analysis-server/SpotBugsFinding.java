@@ -1,6 +1,3 @@
-SpotBugsFinding.java
-역할: 발견된 취약점 하나의 정보를 저장하는 클래스
-
 
 public class SpotBugsFinding {
 

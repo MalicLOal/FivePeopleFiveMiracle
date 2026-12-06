@@ -1,6 +1,3 @@
-SecurityAnalysisController.java
-역할: Java 컴파일과 SpotBugs 정적 분석을 연결하는 클래스
-
 
 import java.nio.file.Path;
 import java.nio.file.Paths;

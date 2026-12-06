@@ -95,12 +95,16 @@ public final class HunkReviewService {
             explained.put(id, v.result() != Verdict.Result.TRUE_POSITIVE ? v
                     : within(started, budget, () -> verdicts.explain(v, finding, contexts.get(id)), v));
         });
-        Map<String, String> suggestions = new LinkedHashMap<>();
+        // 수정안은 이유(suggestion)와 고친 코드(fix)를 함께 돌려준다. 댓글이 "어떻게 바꾸면 되는지"를 코드로 먼저 보여 주기 때문
+        Map<String, Fix> proposals = new LinkedHashMap<>();
         explained.forEach((id, v) -> {
             if (v.result() == Verdict.Result.TRUE_POSITIVE) {
                 Finding finding = originals.get(id).toFinding();
-                suggestions.put(id, within(started, budget, () -> fixes.propose(finding, contexts.get(id), v, null)
-                        .map(Fix::reason).orElse(null), null));
+                Fix fix = within(started, budget, () -> fixes.propose(finding, contexts.get(id), v, null)
+                        .orElse(null), null);
+                if (fix != null) {
+                    proposals.put(id, fix);
+                }
             }
         });
 
@@ -109,11 +113,13 @@ public final class HunkReviewService {
             AnalysisFinding original = originals.get(entry.getKey());
             Finding finding = original.toFinding();
             Verdict verdict = entry.getValue();
+            Fix fix = proposals.get(entry.getKey());
             results.add(new HunkReviewResponse.Finding(
                     hunk.id() + ":" + original.cwe() + ":" + finding.startLine(), finding.id(), original.cwe(),
                     original.severity(), finding.startLine(), finding.endLine(), original.title(),
                     JudgeService.verdictName(verdict), verdict.confidence(), JudgeService.explanation(verdict),
-                    evidence(verdict, finding), suggestions.get(entry.getKey()), model, secondsSince(started)));
+                    evidence(verdict, finding), fix == null ? null : fix.reason(), HunkReviewResponse.CodeFix.of(fix),
+                    model, secondsSince(started)));
         }
         // 서버 전체의 횟수라 동시에 다른 요청이 한도에 걸려도 true가 될 수 있다. PR 검토는 헝크를 하나씩 보내므로 문제없다.
         return new HunkReviewResponse(hunk.id(), results, client.rateLimitHits() > limitHits);

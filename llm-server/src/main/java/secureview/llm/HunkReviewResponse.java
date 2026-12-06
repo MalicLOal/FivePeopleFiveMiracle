@@ -10,8 +10,22 @@ import java.util.List;
  */
 public record HunkReviewResponse(String hunkId, List<Finding> findings, boolean rateLimited) {
 
+    /**
+     * @param fix 바로 반영할 수 있는 고친 코드 (설계 문서 6절의 fix). S6 수정안이 사전 검사를 통과했을 때만 있고, 없으면 null.
+     *            suggestion은 그 수정안의 이유(reason)다.
+     */
     public record Finding(String id, String findingId, String cwe, String severity, int line, int endLine,
                           String title, String verdict, double confidence, String explanation,
-                          List<Integer> evidenceLines, String suggestion, String model, double latencySec) {
+                          List<Integer> evidenceLines, String suggestion, CodeFix fix, String model, double latencySec) {
+    }
+
+    /** head 파일의 startLine~endLine 줄을 code로 바꾼다. 들여쓰기까지 포함, 여러 줄은 \n으로 구분 */
+    public record CodeFix(int startLine, int endLine, String code) {
+        static CodeFix of(Fix fix) {
+            if (fix == null || fix.code() == null || fix.functionRange() == null || fix.functionRange().size() != 2) {
+                return null;
+            }
+            return new CodeFix(fix.functionRange().get(0), fix.functionRange().get(1), fix.code());
+        }
     }
 }

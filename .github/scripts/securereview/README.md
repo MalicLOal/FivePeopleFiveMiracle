@@ -27,9 +27,10 @@ PR 이벤트 → .github/workflows/securereview.yml
 
 | 댓글 | 위치 | 내용 |
 |---|---|---|
-| Hunk 댓글 | Files changed 탭. Hunk의 첫 추가 줄 ~ 마지막 추가 줄 범위 (`start_line`~`line`), 변경 덩어리 바로 아래 | 취약점마다: 무엇이 문제인가요 → 💡 용어 풀이 → 어떻게 고치나요 → 바뀌는 줄만 보여 주는 `diff`. 마지막에 **한 번에 적용하기** (GitHub `suggestion` 블록, Commit suggestion 버튼) |
-| 요약 댓글 | PR 대화 탭 (진행 상황 댓글이 바뀜) | 건수 표, 위치 확인 필요·검토 실패·판정 불가·오탐·건너뜀, 맨 끝에 **📚 이번 PR로 공부하면 좋은 것**(종류별 개념·공부할 것·참고 자료)과 **🧭 앞으로 이렇게 해 보세요** |
+| Hunk 댓글 (Hunk 단위 리뷰) | Files changed 탭. **고칠 줄만** 감싼 범위 (`start_line`~`line`, Hunk 안으로 제한) | 처음 보는 사람도 바로 고칠 수 있게: 고칠 곳마다 **👉 이렇게 바꾸세요**(한 줄) → 바뀌는 줄만 보여 주는 `diff`(앞뒤 3줄 포함, AI가 만든 코드라 빌드 확인 안내) → **🧐 왜 바꿔야 하나요?**(짧게). 마지막에 **한 번에 적용하기** (GitHub `suggestion` 블록, 바뀌는 줄만 다시 씀) |
+| 요약 댓글 (PR 단위 리뷰) | PR 대화 탭. 줄 댓글(리뷰)을 단 뒤 새로 달아서 **맨 마지막**에 보인다 | 한 줄 결론 → 🔴 고칠 곳 한눈에 보기(바꿀 코드는 Hunk 댓글로 안내) → 주의할 점(검토 실패 등) → **📚 이번 PR로 공부하면 좋은 것**(종류별 개념·공부할 것·참고 자료) → **🧭 앞으로 이렇게 해 보세요** → 판정 불가·오탐·통계(접어 둠) |
 
+- LLM 서버는 함수 전체를 고친 코드(`fix`)로 보내므로, Action이 앞뒤의 바뀌지 않은 줄을 잘라 바뀌는 줄만 보여 준다 (`CodeFix.trimmedAgainst`)
 - 한 번에 적용하기는 고친 코드가 모두 댓글 범위 안에 있고, 범위가 30줄 이하일 때만 넣는다. 아니면 "직접 반영하기" 안내만 남긴다
 - 공부거리와 습관은 검토기 응답과 상관없이 `LearningGuide.java`의 고정 내용에서 나온다. 새 취약점 종류는 거기에 추가한다
 
@@ -101,8 +102,8 @@ $env:SR_INTERNAL_KEY = 'llm-server를 켤 때 쓴 값'
 
 | 파일 | 들어 있는 상황 | 기대 결과 |
 |---|---|---|
-| `UserDao.java` | SQL 문자열 이어 붙이기 / 주석만 바뀜 / 메서드 삭제만 | 31~36번 줄 Hunk 댓글 (34번 줄 문제 + PreparedStatement로 고친 코드) / 건너뜀 / 건너뜀 |
-| `CommandRunner.java` (새 파일) | `exec("zip " + 입력)` / 비밀번호 문자열 / 상수만 이어 붙인 SQL | 1~22번 줄 Hunk 댓글 (12번 줄 문제 + ProcessBuilder로 고친 코드) / 판정 불가 / 오탐 추정 |
+| `UserDao.java` | SQL 문자열 이어 붙이기 / 주석만 바뀜 / 메서드 삭제만 | 34~35번 줄 Hunk 댓글 (35번 줄 문제 + PreparedStatement로 고친 코드) / 건너뜀 / 건너뜀 |
+| `CommandRunner.java` (새 파일) | `exec("zip " + 입력)` / 비밀번호 문자열 / 상수만 이어 붙인 SQL | 12번 줄 Hunk 댓글 (ProcessBuilder로 고친 코드) / 판정 불가 / 오탐 추정 |
 | `ReportService.java` | `SR_FAKE_FAIL` / `SR_FAKE_OUTSIDE` | 검토 실패 / 위치 확인 필요 |
 | `README.md`, `application.yml` | Java 아님 | 건너뜀 |
 
