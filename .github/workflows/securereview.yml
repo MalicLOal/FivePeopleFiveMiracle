@@ -62,7 +62,7 @@ jobs:
         env:
           SR_LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           SR_LLM_BASE_URL: ${{ vars.SR_LLM_BASE_URL }}
-          SR_LLM_MODEL: ${{ vars.SR_LLM_MODEL }}
+          SR_LLM_MODEL: qwen/qwen3.8-27b   # 시험용: Qwen으로 고정
         run: bash .github/scripts/securereview/ci/start-llm-server.sh llm-server
 
       - name: SecuReview 실행
