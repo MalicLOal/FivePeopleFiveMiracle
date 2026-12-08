@@ -16,7 +16,7 @@
 name: SecuReview
 
 on:
-  pull_request_target:
+  pull_request:   # 시험용: pull_request_target은 main에 들어가야 돌아서, 같은 단계를 pull_request로 확인
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
@@ -57,6 +57,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle   # 캐시 열쇠는 main 쪽 gradle 파일로 정해지고, 캐시에 들어가는 것은 검토 프로그램 부품뿐
 
       - name: 정적 분석 (Semgrep, 바뀐 Java 파일만)
         id: semgrep

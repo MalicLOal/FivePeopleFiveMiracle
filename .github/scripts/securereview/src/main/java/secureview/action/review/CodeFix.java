@@ -29,10 +29,11 @@ public record CodeFix(int startLine, int endLine, String code) {
      * @return 잘라 낸 수정안. 파일 범위를 벗어나면 그대로, 바뀌는 줄이 하나도 없으면 null
      */
     public CodeFix trimmedAgainst(String[] src) {
+        String unfolded = OneLineUnfolder.unfold(code);
         if (!fitsIn(src.length) || isInsertion()) {
-            return this;
+            return unfolded == null || unfolded.equals(code) ? this : new CodeFix(startLine, endLine, unfolded);
         }
-        String[] neu = reindent(src, code.split("\r?\n", -1));
+        String[] neu = reindent(src, unfolded.split("\r?\n", -1));
         int oldFrom = startLine;
         int oldTo = endLine;
         int newFrom = 0;

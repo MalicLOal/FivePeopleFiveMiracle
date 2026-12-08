@@ -5,7 +5,11 @@ Pull Request가 열리면 GitHub Action이 바뀐 코드만 Hunk(변경 덩어�
 정적 분석(Semgrep)이 찾은 경고를 LLM이 진짜인지 판정한 뒤
 진짜 취약점으로 판정된 줄에 초급 개발자용 설명과 고치는 방법을 PR 인라인 댓글로 단다.
 
-## GitHub Action으로 쓰기
+## GitHub Action으로 쓰기 (3단계)
+
+1. **AI 키 받기**: [Groq](https://console.groq.com)에 가입해 API 키를 만든다 (무료 플랜으로 시작 가능).
+2. **키 등록**: 쓰려는 저장소의 Settings → Secrets and variables → Actions → **Secrets**에 `LLM_API_KEY`로 넣는다.
+3. **설정 파일 넣기**: 저장소에 `.github/workflows/securereview.yml`을 만들고 아래를 붙여 넣는다.
 
 ```yaml
 name: SecuReview
@@ -26,11 +30,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha }}
-      - uses: OWNER/REPOSITORY@<release-tag>
+      - uses: MalicLOal/FivePeopleFiveMiracle@v1
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           llm-api-key: ${{ secrets.LLM_API_KEY }}   # 없으면 가짜 검토기로 흐름만 보여 줌
 ```
+
+이제 PR을 올릴 때마다 저절로 돈다.
+
+```text
+PR 올림 → Semgrep이 의심 줄 찾기 → AI가 진짜인지 판정 → 고칠 코드 작성 → 자동 검사(문법·Semgrep 재검사)
+       → 줄 댓글(바꿀 코드 + 한 번에 적용하기) → 맨 아래 PR 요약(반영률·공부거리)
+```
+
+> **⚠️ 공개 전 확인**: 지금 이 저장소는 비공개(private)라서 다른 계정의 저장소에서는 `uses: MalicLOal/FivePeopleFiveMiracle@v1`이 동작하지 않는다.
+> 저장소를 공개하거나(또는 Action 부분만 공개 저장소로 분리) `v1` 태그를 단 뒤부터 다른 사람이 쓸 수 있다.
 
 **팀 서버나 GPU가 필요 없다.** Action이 GitHub 러너 안에서 정적 분석(Semgrep)을 돌리고, LLM 서버를 잠깐 켜서
 외부 AI API(OpenAI 형식, 기본 Groq `openai/gpt-oss-120b`)로 판정한다. 필요한 것은 API 키 하나뿐이다.
@@ -39,13 +53,18 @@ jobs:
 | --- | --- | --- |
 | `github-token` | (필수) | 댓글을 다는 토큰 |
 | `llm-api-key` | 없음 | 외부 AI API 키. **비우면 가짜 검토기**(보안 판단에 쓰면 안 됨) |
-| `llm-base-url` | `https://api.groq.com/openai/v1` | OpenAI 형식 API 주소 |
-| `llm-model` | `openai/gpt-oss-120b` | 모델 이름 |
+| `llm-base-url` | `https://api.groq.com/openai/v1` | OpenAI 형식 API 주소 (OpenAI 등 다른 회사로 바꿀 수 있음) |
+| `llm-model` | `openai/gpt-oss-120b` | 모델 이름. Qwen은 `qwen/qwen3.8-27b` (Groq 미리보기 모델) |
 | `semgrep-config` | Action에 들어 있는 규칙 | 다른 Semgrep 규칙을 쓰고 싶을 때 |
 | `review-budget-sec` | `300` | PR 한 번의 AI 검토 시간 예산(초) |
 
-이 저장소 자체는 `.github/workflows/securereview.yml`로 돌고, Secrets에 `LLM_API_KEY`를 넣으면 진짜 검토로 바뀐다.
-포크에서 온 PR은 GitHub가 Secrets와 쓰기 권한을 주지 않으므로 가짜 검토기로 돌고, 결과는 실행 화면 Summary에만 남는다.
+### 이 저장소 자체의 워크플로 (보안)
+
+이 저장소는 `.github/workflows/securereview.yml`로 돈다. **`pull_request_target`** 을 써서
+워크플로 파일과 검토 프로그램(`.github/scripts`, `llm-server`)은 **항상 main 쪽 코드**로 돌고,
+PR 코드는 `pr-head/` 폴더에 받아 **읽기만** 한다(Semgrep 검사, 줄 읽기, `javac -proc:none` 문법 검사).
+그래서 PR에서 검토 코드를 바꿔 API 키를 빼 가는 길이 막히고, 포크에서 온 PR도 진짜 검토와 댓글을 받는다.
+워크플로를 고칠 때 **PR 코드를 빌드하거나 실행하는 단계를 넣으면 안 된다.**
 
 > **방향 변경 안내**
 > 처음에는 웹에 코드를 올려 검사하는 사이트로 시작했지만, 지금은 **GitHub Action 기반 PR 코드리뷰**가 프로젝트의 메인이다.
@@ -70,16 +89,16 @@ Pull Request (opened / synchronize / reopened / ready_for_review)
 
 | 폴더 | 내용 | 담당 | 상태 |
 | --- | --- | --- | --- |
-| `.github/` | GitHub Action 워크플로, Hunk 추출·정적 분석(SARIF) 연결·댓글 게시 코드, Semgrep 규칙 | 강민재 | 진짜 검토 연결 완료 (설계 Phase 1, 3의 Action 쪽, 4, 5) |
-| `llm-server/` | LLM 서버. `/internal/judge` 동작, Hunk 검토 API `/internal/review-hunk` 추가 예정 | 유환민 | 진행 중 (설계 Phase 2) |
-| `analysis-server/` | 정적 분석 (SpotBugs + FindSecBugs) | 정성훈, 김회승 | 컴파일이 필요해 Action에서는 Semgrep으로 대체 검토 중 |
-| `verify/` | 재검증 모듈 (S7) | 채무진 | 아직 없음 |
+| `.github/` | GitHub Action 워크플로, Hunk 추출·정적 분석(SARIF) 연결·댓글 게시 코드, Semgrep 규칙 | 강민재 | 완료 (진짜 검토, 수정안 자동 검사, 반영률) |
+| `llm-server/` | LLM 서버. 판정 `/internal/judge`, Hunk 검토 `/internal/review-hunk`, 외부 AI API(OpenAI 형식) 기본 | 유환민 | 완료 (v1.3.1) |
+| `analysis-server/` | 정적 분석 (SpotBugs + FindSecBugs) | 정성훈, 김회승 | Action에서는 쓰지 않음 (컴파일이 필요해 Semgrep으로 대체). Semgrep 규칙은 `.github/scripts/securereview/rules/` |
+| `verify/` | 재검증 모듈 (S7) | 채무진 | 핵심 부품(SuggestionValidator 등)은 `.github/scripts/securereview`의 `validation/`로 옮겨 연결됨 |
 | `validation_layer/` | 입력·결과 형식 검사 (Python) | 채무진 | 초안 |
 | `backend/` | 웹 서버 (Spring Boot 4.1, Java 17) | 강민재, 정성훈 | 거취 논의 중 |
 | `frontend/` | 화면 (Vue 3) | 강민재 | 거취 논의 중 |
 | `docs/` | 설계 문서, API 명세 링크 | 전체 | |
 
-문서 안내: [docs/README.md](docs/README.md)
+문서 안내: [docs/README.md](docs/README.md) · 최종 현황과 정리 목록: [docs/FINAL_STATUS.md](docs/FINAL_STATUS.md)
 
 ---
 
