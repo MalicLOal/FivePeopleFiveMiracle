@@ -57,6 +57,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle   # 캐시 열쇠는 main 쪽 gradle 파일로 정해지고, 캐시에 들어가는 것은 검토 프로그램 부품뿐
 
       - name: 정적 분석 (Semgrep, 바뀐 Java 파일만)
         id: semgrep
