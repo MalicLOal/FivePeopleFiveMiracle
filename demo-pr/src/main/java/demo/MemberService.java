@@ -44,7 +44,11 @@ public class MemberService {
 
     // 5) 백업 파일 압축: 사용자가 준 이름으로 명령 실행 (명령어 삽입)
     public Process backup(String name) throws IOException {
-        return Runtime.getRuntime().exec("tar -czf /backup/" + name + ".tar.gz /var/app/data");
+        if (!name.matches("[A-Za-z0-9._-]+")) {
+            throw new IllegalArgumentException("Invalid backup name");
+        }
+        ProcessBuilder pb = new ProcessBuilder("tar", "-czf", "/backup/" + name + ".tar.gz", "/var/app/data");
+        return pb.start();
     }
 
     // 6) 허용 목록으로 검사한 뒤 파일 열기 (검사가 있어 오탐일 가능성)
