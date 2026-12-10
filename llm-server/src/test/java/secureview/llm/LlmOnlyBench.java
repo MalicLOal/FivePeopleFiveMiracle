@@ -63,8 +63,13 @@ public final class LlmOnlyBench {
         Path out = Path.of(args[2]);
         int minutes = Integer.parseInt(args[3]);
         boolean staticOnly = args.length > 4 && args[4].equals("static");
+        boolean renamed = args.length > 4 && args[4].equals("rename");   // 이름을 바꾼 코드로 (모델이 Benchmark를 외웠는지 확인)
+        int limit = args.length > 5 ? Integer.parseInt(args[5]) : Integer.MAX_VALUE; // 표본 앞에서부터 이만큼만
         Path code = benchDir.resolve("src/main/java/org/owasp/benchmark/testcode");
         List<ApiBench.Sample> samples = readSample(sampleCsv);
+        if (samples.size() > limit) {
+            samples = samples.subList(0, limit);
+        }
 
         if (staticOnly) {
             System.out.println(staticSummary(samples, code));
@@ -97,6 +102,9 @@ public final class LlmOnlyBench {
                 break;
             }
             String source = Files.readString(code.resolve(s.test() + ".java"));
+            if (renamed) {
+                source = rename(source, s.test());
+            }
             Map<String, Object> record = new LinkedHashMap<>();
             try {
                 record.put("test", s.test());
@@ -104,6 +112,7 @@ public final class LlmOnlyBench {
                 record.put("cwe", ApiBench.CATEGORIES.get(s.category()));
                 record.put("real", s.real());
                 record.put("model", client.model());
+                record.put("renamed", renamed);
                 record.put("tool", toolJudge(s, source, batch, extractor, client, llm));
                 record.put("llm", llmOnly(s, source, schema, client, llm));
             } catch (ApiBench.Stop e) {
@@ -194,6 +203,34 @@ public final class LlmOnlyBench {
         r.put("sec", sec);
         r.put("tokens", client.tokensUsed() - tokens);
         return r;
+    }
+
+    /**
+     * Benchmark임을 알려 주는 흔적을 지운다. 줄 수와 줄 번호는 그대로 둔다(Semgrep 경고 줄이 맞도록).
+     * 라이선스 머리말 → 빈 주석 줄, 패키지·클래스 이름, URL의 분류 이름(/sqli-00/…), 자주 쓰는 변수 이름(param, bar 등).
+     */
+    static String rename(String source, String test) {
+        String number = test.replaceAll("\\D", "").replaceFirst("^0+", "");
+        List<String> lines = new ArrayList<>(source.lines().toList());
+        int pkg = 0;
+        while (pkg < lines.size() && !lines.get(pkg).startsWith("package ")) {
+            pkg++;
+        }
+        for (int i = 0; i < pkg && pkg < lines.size(); i++) {
+            lines.set(i, "//");
+        }
+        String out = String.join("\n", lines) + "\n";
+        out = out.replace("org.owasp.benchmark", "com.example.shop")
+                .replaceAll("\"/[a-z]+-\\d+/BenchmarkTest\\d+\"", "\"/api/h" + number + "\"")
+                .replace(test, "OrderHandler" + number)
+                .replaceAll("\\bBenchmarkTest(\\d+)", "OrderHandler$1")
+                .replaceAll("\\bThingInterface\\b", "Processor")
+                .replaceAll("\\bThingFactory\\b", "ProcessorFactory")
+                .replaceAll("\\bdoSomething\\b", "transform")
+                .replaceAll("\\bparam\\b", "userInput")
+                .replaceAll("\\bbar\\b", "payload")
+                .replaceAll("\\bthing\\b", "processor");
+        return out;
     }
 
     static String numbered(String source) {

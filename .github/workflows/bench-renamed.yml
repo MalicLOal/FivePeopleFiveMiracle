@@ -1,0 +1,100 @@
+# 멘토링 피드백(12/11) 실험: 같은 OWASP Benchmark 504건을 "LLM 단독"과 "SecuReview(Semgrep+상수+LLM)"로 판정해 비교한다.
+# bench/renamed 브랜치에 push하면 돈다. 결과는 llm-server/docs/eval/llm-only/에 커밋된다([skip ci]라 다시 돌지 않음).
+# 무료 하루 한도에 걸리면 거기서 멈추고, 다음 push(빈 커밋도 됨) 때 이어서 잰다.
+name: Bench renamed (Benchmark 흔적 지운 코드)
+
+on:
+  push:
+    branches: [bench/renamed]
+
+permissions:
+  contents: write   # 결과 파일을 이 브랜치에 커밋
+
+jobs:
+  bench:
+    # 모델마다 하루 한도가 따로라서 두 모델을 나란히 잰다 (팀이 지원하는 GPT, Qwen)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 같은 모델로 원본과 이름 바꾼 코드를 같은 32건(분류마다 진짜 4, 안전 4)에서 비교한다
+          - model: openai/gpt-oss-20b
+            out: renamed/gpt20-original
+            mode: original
+          - model: openai/gpt-oss-20b
+            out: renamed/gpt20-renamed
+            mode: rename
+    concurrency:
+      group: bench-renamed-${{ matrix.mode }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      OUT_DIR: llm-server/docs/eval/llm-only
+      JAVA_TOOL_OPTIONS: -Dstdout.encoding=UTF-8 -Dfile.encoding=UTF-8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: OWASP Benchmark 받기
+        run: |
+          git clone --depth 1 https://github.com/OWASP-Benchmark/BenchmarkJava "$RUNNER_TEMP/BenchmarkJava"
+          echo "BenchmarkJava $(git -C "$RUNNER_TEMP/BenchmarkJava" rev-parse --short HEAD)"
+
+      - name: Semgrep 시간 재기 (표본 504개 파일, PR 검토와 같은 규칙·버전)
+        run: |
+          pipx install --quiet "semgrep==1.188.0" >/dev/null
+          cd "$RUNNER_TEMP/BenchmarkJava"
+          grep -v '^#' "$GITHUB_WORKSPACE/$OUT_DIR/sample-504.csv" | cut -d, -f1 \
+            | sed 's#^#src/main/java/org/owasp/benchmark/testcode/#; s#$#.java#' > files.txt
+          start=$(date +%s.%N)
+          semgrep scan --config "$GITHUB_WORKSPACE/.github/scripts/securereview/rules/secureview-java.yml" \
+            --metrics=off --quiet --json --output semgrep.json $(cat files.txt)
+          end=$(date +%s.%N)
+          python3 - "$start" "$end" <<'EOF' | tee "$GITHUB_WORKSPACE/$OUT_DIR/semgrep-time-${{ matrix.mode }}.txt"
+          import json, sys
+          sec = float(sys.argv[2]) - float(sys.argv[1])
+          n = len(open('files.txt').read().split())
+          r = len(json.load(open('semgrep.json'))['results'])
+          print(f"Semgrep 1.188.0, 파일 {n}개, 경고 {r}건, 전체 {sec:.1f}초, 파일당 {sec / n:.3f}초 (GitHub 기본 러너)")
+          EOF
+
+      - name: 비교 실험 (제한 300분, 한도에 걸리면 멈춤)
+        working-directory: llm-server
+        env:
+          SR_LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          SR_LLM_BASE_URL: ${{ vars.SR_LLM_BASE_URL }}
+          SR_LLM_MODEL: ${{ matrix.model }}
+        run: |
+          chmod +x mvnw
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          ./mvnw -q test-compile exec:java -Dexec.classpathScope=test -Dexec.mainClass=secureview.llm.LlmOnlyBench \
+            -Dexec.args="$RUNNER_TEMP/BenchmarkJava docs/eval/llm-only/sample-504.csv docs/eval/llm-only/${{ matrix.out }}.jsonl 300 ${{ matrix.mode }} 32" &
+          BENCH=$!
+          # 중간 결과를 15분마다 커밋해서 실행 중에도 진행 상황을 볼 수 있게 한다
+          while kill -0 "$BENCH" 2>/dev/null; do
+            sleep 900
+            git add "docs/eval/llm-only/${{ matrix.out }}.jsonl" 2>/dev/null || true
+            git diff --cached --quiet || { git commit -qm "bench: 중간 결과 ${{ matrix.out }} [skip ci]" && git pull -q --rebase origin bench/renamed && git push -q || true; }
+          done
+          wait "$BENCH"
+
+      - name: 결과 커밋 (이어서 재기 위해)
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$OUT_DIR"
+          git diff --cached --quiet && { echo "새 결과 없음"; exit 0; }
+          git commit -m "bench: LLM 단독 비교 결과 갱신 ${{ matrix.out }} [skip ci]"
+          git pull -q --rebase origin bench/renamed && git push
+
+      - name: 결과 요약
+        if: always()
+        run: cat "$OUT_DIR/${{ matrix.out }}.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
