@@ -61,8 +61,18 @@ jobs:
           SR_LLM_MODEL: ${{ vars.SR_LLM_MODEL }}
         run: |
           chmod +x mvnw
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           ./mvnw -q test-compile exec:java -Dexec.classpathScope=test -Dexec.mainClass=secureview.llm.LlmOnlyBench \
-            -Dexec.args="$RUNNER_TEMP/BenchmarkJava docs/eval/llm-only/sample-504.csv docs/eval/llm-only/results.jsonl 300"
+            -Dexec.args="$RUNNER_TEMP/BenchmarkJava docs/eval/llm-only/sample-504.csv docs/eval/llm-only/results.jsonl 300" &
+          BENCH=$!
+          # 중간 결과를 15분마다 커밋해서 실행 중에도 진행 상황을 볼 수 있게 한다
+          while kill -0 "$BENCH" 2>/dev/null; do
+            sleep 900
+            git add docs/eval/llm-only/results.jsonl 2>/dev/null || true
+            git diff --cached --quiet || { git commit -qm "bench: 중간 결과 [skip ci]" && git push -q || true; }
+          done
+          wait "$BENCH"
 
       - name: 결과 커밋 (이어서 재기 위해)
         if: always()
