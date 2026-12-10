@@ -10,12 +10,20 @@ on:
 permissions:
   contents: write   # 결과 파일을 이 브랜치에 커밋
 
-concurrency:
-  group: bench-llm-only
-  cancel-in-progress: false
-
 jobs:
   bench:
+    # 모델마다 하루 한도가 따로라서 두 모델을 나란히 잰다 (팀이 지원하는 GPT, Qwen)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - model: openai/gpt-oss-120b
+            out: results
+          - model: qwen/qwen3.8-27b
+            out: results-qwen
+    concurrency:
+      group: bench-llm-only-${{ matrix.out }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 350
     env:
@@ -45,7 +53,7 @@ jobs:
           semgrep scan --config "$GITHUB_WORKSPACE/.github/scripts/securereview/rules/secureview-java.yml" \
             --metrics=off --quiet --json --output semgrep.json $(cat files.txt)
           end=$(date +%s.%N)
-          python3 - "$start" "$end" <<'EOF' | tee "$GITHUB_WORKSPACE/$OUT_DIR/semgrep-time.txt"
+          python3 - "$start" "$end" <<'EOF' | tee "$GITHUB_WORKSPACE/$OUT_DIR/semgrep-time-${{ matrix.out }}.txt"
           import json, sys
           sec = float(sys.argv[2]) - float(sys.argv[1])
           n = len(open('files.txt').read().split())
@@ -58,19 +66,19 @@ jobs:
         env:
           SR_LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
           SR_LLM_BASE_URL: ${{ vars.SR_LLM_BASE_URL }}
-          SR_LLM_MODEL: ${{ vars.SR_LLM_MODEL }}
+          SR_LLM_MODEL: ${{ matrix.model }}
         run: |
           chmod +x mvnw
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           ./mvnw -q test-compile exec:java -Dexec.classpathScope=test -Dexec.mainClass=secureview.llm.LlmOnlyBench \
-            -Dexec.args="$RUNNER_TEMP/BenchmarkJava docs/eval/llm-only/sample-504.csv docs/eval/llm-only/results.jsonl 300" &
+            -Dexec.args="$RUNNER_TEMP/BenchmarkJava docs/eval/llm-only/sample-504.csv docs/eval/llm-only/${{ matrix.out }}.jsonl 300" &
           BENCH=$!
           # 중간 결과를 15분마다 커밋해서 실행 중에도 진행 상황을 볼 수 있게 한다
           while kill -0 "$BENCH" 2>/dev/null; do
             sleep 900
-            git add docs/eval/llm-only/results.jsonl 2>/dev/null || true
-            git diff --cached --quiet || { git commit -qm "bench: 중간 결과 [skip ci]" && git push -q || true; }
+            git add "docs/eval/llm-only/${{ matrix.out }}.jsonl" 2>/dev/null || true
+            git diff --cached --quiet || { git commit -qm "bench: 중간 결과 ${{ matrix.out }} [skip ci]" && git pull -q --rebase origin bench/llm-only && git push -q || true; }
           done
           wait "$BENCH"
 
@@ -81,9 +89,9 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$OUT_DIR"
           git diff --cached --quiet && { echo "새 결과 없음"; exit 0; }
-          git commit -m "bench: LLM 단독 비교 결과 갱신 [skip ci]"
-          git push
+          git commit -m "bench: LLM 단독 비교 결과 갱신 ${{ matrix.out }} [skip ci]"
+          git pull -q --rebase origin bench/llm-only && git push
 
       - name: 결과 요약
         if: always()
-        run: cat "$OUT_DIR/results.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+        run: cat "$OUT_DIR/${{ matrix.out }}.md" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
