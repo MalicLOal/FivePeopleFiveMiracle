@@ -6,10 +6,17 @@
 #   Settings → Secrets and variables → Actions
 #     Secrets  : LLM_API_KEY   (예: Groq 키. 없으면 가짜 검토기로 흐름만 보여 준다)
 #     Variables: SR_LLM_BASE_URL, SR_LLM_MODEL (선택. 비우면 Groq의 openai/gpt-oss-120b)
+#
+# 보안 (pull_request_target):
+#   - 이 워크플로 파일과 검토 프로그램(.github/scripts, llm-server)은 항상 main 쪽 코드로 돈다.
+#     PR에서 검토 코드나 이 파일을 바꿔도 API 키를 쓰는 단계에는 반영되지 않는다 (머지된 뒤부터 반영).
+#   - PR 코드는 pr-head/ 폴더에 "읽기만" 한다. Semgrep 검사, 줄 읽기, javac 문법 검사(-proc:none)만 하고
+#     PR 코드를 빌드하거나 실행하지 않는다. 이 원칙을 깨는 단계(예: PR 코드로 gradle 실행)를 넣으면 안 된다.
+#   - 그래서 포크에서 온 PR도 진짜 검토와 댓글을 받는다.
 name: SecuReview
 
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
@@ -30,29 +37,39 @@ jobs:
     env:
       # 키가 있는지만 true/false로 본다 (키 값은 이 줄에 나오지 않는다)
       HAS_LLM_KEY: ${{ secrets.LLM_API_KEY != '' }}
+      PR_DIR: ${{ github.workspace }}/pr-head
     steps:
-      - name: PR head 코드 받기
+      - name: 검토 프로그램 받기 (main, 믿을 수 있는 코드)
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
+
+      - name: PR 코드 받기 (pr-head/, 읽기만 함)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.event.pull_request.head.repo.full_name }}
           ref: ${{ github.event.pull_request.head.sha }}
+          path: pr-head
+          persist-credentials: false
 
       - name: JDK 17 준비
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
+          cache: gradle   # 캐시 열쇠는 main 쪽 gradle 파일로 정해지고, 캐시에 들어가는 것은 검토 프로그램 부품뿐
 
       - name: 정적 분석 (Semgrep, 바뀐 Java 파일만)
         id: semgrep
         if: env.HAS_LLM_KEY == 'true'
         continue-on-error: true   # 실패해도 다음 단계가 PR 요약에 "정적 분석 실패"로 알린다
+        working-directory: pr-head   # SARIF 안의 경로가 PR 저장소 기준이 되도록
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          bash .github/scripts/securereview/ci/run-semgrep.sh \
-            .github/scripts/securereview/rules/secureview-java.yml \
+          bash "$GITHUB_WORKSPACE/.github/scripts/securereview/ci/run-semgrep.sh" \
+            "$GITHUB_WORKSPACE/.github/scripts/securereview/rules/secureview-java.yml" \
             "$RUNNER_TEMP/semgrep.sarif"
 
       - name: LLM 서버 켜기 (러너 안, 외부 AI API)
@@ -72,6 +89,7 @@ jobs:
           # 키가 있으면 진짜 검토(llm-server), 없으면 가짜 검토기
           SR_REVIEWER: ${{ env.HAS_LLM_KEY == 'true' && 'llm-server' || 'fake' }}
           SR_SARIF: ${{ runner.temp }}/semgrep.sarif
+          SR_SOURCE_DIR: ${{ env.PR_DIR }}   # 줄 읽기·수정안 검사는 PR 코드 기준
           # AI 수정안을 같은 규칙으로 다시 검사해서 통과한 것만 ✅ 표시 (semgrep은 정적 분석 단계에서 설치됨)
           SR_SEMGREP_RULES: ${{ github.workspace }}/.github/scripts/securereview/rules/secureview-java.yml
           # SR_LLM_URL, SR_INTERNAL_KEY는 'LLM 서버 켜기' 단계가 넘겨준다
