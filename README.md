@@ -60,10 +60,12 @@ PR 올림 → Semgrep이 의심 줄 찾기 → AI가 진짜인지 판정 → 고
 
 ### 이 저장소 자체의 워크플로 (보안)
 
-이 저장소는 `.github/workflows/securereview.yml`로 돈다. **`pull_request_target`** 을 써서
-워크플로 파일과 검토 프로그램(`.github/scripts`, `llm-server`)은 **항상 main 쪽 코드**로 돌고,
+이 저장소는 `.github/workflows/securereview.yml`로 돈다. 저장소를 공개로 바꾼 뒤(2026-12-17), GitHub가 공개 저장소의
+`pull_request_target`을 기본으로 막아서 **`pull_request`** 로 돈다.
+검토 프로그램(`.github/scripts`, `llm-server`)은 **PR의 기준 커밋(main) 코드**로 받고,
 PR 코드는 `pr-head/` 폴더에 받아 **읽기만** 한다(Semgrep 검사, 줄 읽기, `javac -proc:none` 문법 검사).
-그래서 PR에서 검토 코드를 바꿔 API 키를 빼 가는 길이 막히고, 포크에서 온 PR도 진짜 검토와 댓글을 받는다.
+포크에서 온 PR에는 GitHub가 API 키를 주지 않으므로 키가 샐 길이 없고, 이때는 가짜 검토기로 흐름만 보여 준다.
+진짜 검토(LLM 호출)는 저장소 주인·팀원이 올린 PR에만 한다(Groq 무료 한도 보호).
 워크플로를 고칠 때 **PR 코드를 빌드하거나 실행하는 단계를 넣으면 안 된다.**
 
 > **방향 변경 안내**
