@@ -11,16 +11,33 @@ permissions:
   contents: write   # 결과 파일을 이 브랜치에 커밋
 
 jobs:
+  # 커밋 메시지로 잴 모델을 고른다. "[only qwen]" 또는 "[only gpt]"가 있으면 그 모델만, 없으면 둘 다.
+  # PR 검토(기본 GPT)와 같은 날 한도를 나눠 쓰지 않도록 한 모델만 돌릴 때 쓴다.
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+    steps:
+      - id: pick
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          gpt='{"model":"openai/gpt-oss-120b","out":"results"}'
+          qwen='{"model":"qwen/qwen3.8-27b","out":"results-qwen"}'
+          case "$MSG" in
+            *"[only qwen]"*) list="[$qwen]" ;;
+            *"[only gpt]"*)  list="[$gpt]" ;;
+            *)               list="[$gpt,$qwen]" ;;
+          esac
+          echo "matrix={\"include\":$list}" >> "$GITHUB_OUTPUT"
+          echo "잴 모델: $list"
+
   bench:
+    needs: plan
     # 모델마다 하루 한도가 따로라서 두 모델을 나란히 잰다 (팀이 지원하는 GPT, Qwen)
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - model: openai/gpt-oss-120b
-            out: results
-          - model: qwen/qwen3.8-27b
-            out: results-qwen
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     concurrency:
       group: bench-llm-only-${{ matrix.out }}
       cancel-in-progress: false
