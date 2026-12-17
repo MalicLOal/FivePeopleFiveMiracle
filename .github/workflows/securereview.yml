@@ -7,16 +7,18 @@
 #     Secrets  : LLM_API_KEY   (예: Groq 키. 없으면 가짜 검토기로 흐름만 보여 준다)
 #     Variables: SR_LLM_BASE_URL, SR_LLM_MODEL (선택. 비우면 Groq의 openai/gpt-oss-120b)
 #
-# 보안 (pull_request_target):
-#   - 이 워크플로 파일과 검토 프로그램(.github/scripts, llm-server)은 항상 main 쪽 코드로 돈다.
-#     PR에서 검토 코드나 이 파일을 바꿔도 API 키를 쓰는 단계에는 반영되지 않는다 (머지된 뒤부터 반영).
+# 보안 (pull_request):
+#   - GitHub가 2026-12-02부터 공개 저장소의 pull_request_target을 기본으로 막아서 pull_request로 돈다.
+#   - 포크에서 온 PR에는 GitHub가 Secrets(API 키)를 주지 않고 토큰도 읽기 전용이다. 키가 샐 길이 없다.
+#     이때는 가짜 검토기로 돌고, 결과는 실행 화면 Summary에 남긴다.
+#   - 검토 프로그램(.github/scripts, llm-server)은 PR의 기준 커밋(base, 보통 main) 코드로 받는다.
 #   - PR 코드는 pr-head/ 폴더에 "읽기만" 한다. Semgrep 검사, 줄 읽기, javac 문법 검사(-proc:none)만 하고
 #     PR 코드를 빌드하거나 실행하지 않는다. 이 원칙을 깨는 단계(예: PR 코드로 gradle 실행)를 넣으면 안 된다.
-#   - 키가 새지 않는 구조지만, 진짜 검토(LLM 호출)는 저장소 주인·팀원이 올린 PR에만 한다 (Groq 한도 보호).
+#   - 진짜 검토(LLM 호출)는 저장소 주인·팀원이 올린 PR에만 한다 (Groq 한도 보호).
 name: SecuReview
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
@@ -41,9 +43,10 @@ jobs:
       HAS_LLM_KEY: ${{ secrets.LLM_API_KEY != '' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) }}
       PR_DIR: ${{ github.workspace }}/pr-head
     steps:
-      - name: 검토 프로그램 받기 (main, 믿을 수 있는 코드)
+      - name: 검토 프로그램 받기 (PR의 기준 커밋, 믿을 수 있는 코드)
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
 
       - name: PR 코드 받기 (pr-head/, 읽기만 함)
