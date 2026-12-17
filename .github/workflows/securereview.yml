@@ -12,7 +12,7 @@
 #     PR에서 검토 코드나 이 파일을 바꿔도 API 키를 쓰는 단계에는 반영되지 않는다 (머지된 뒤부터 반영).
 #   - PR 코드는 pr-head/ 폴더에 "읽기만" 한다. Semgrep 검사, 줄 읽기, javac 문법 검사(-proc:none)만 하고
 #     PR 코드를 빌드하거나 실행하지 않는다. 이 원칙을 깨는 단계(예: PR 코드로 gradle 실행)를 넣으면 안 된다.
-#   - 그래서 포크에서 온 PR도 진짜 검토와 댓글을 받는다.
+#   - 키가 새지 않는 구조지만, 진짜 검토(LLM 호출)는 저장소 주인·팀원이 올린 PR에만 한다 (Groq 한도 보호).
 name: SecuReview
 
 on:
@@ -36,7 +36,9 @@ jobs:
     timeout-minutes: 20
     env:
       # 키가 있는지만 true/false로 본다 (키 값은 이 줄에 나오지 않는다)
-      HAS_LLM_KEY: ${{ secrets.LLM_API_KEY != '' }}
+      # 저장소 주인·팀원(쓰기 권한)이 올린 PR만 진짜 검토를 한다. 공개 저장소에서 모르는 사람의 PR이
+      # Groq 무료 하루 한도를 써 버리지 않게 하기 위해서다. 그 밖의 PR은 가짜 검토기로 흐름만 보여 준다.
+      HAS_LLM_KEY: ${{ secrets.LLM_API_KEY != '' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) }}
       PR_DIR: ${{ github.workspace }}/pr-head
     steps:
       - name: 검토 프로그램 받기 (main, 믿을 수 있는 코드)
