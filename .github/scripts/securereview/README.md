@@ -81,7 +81,7 @@ Settings → Secrets and variables → Actions
 
 - 내부 키(`SR_INTERNAL_KEY`)는 실행할 때마다 새로 만들고 로그에서 가린다. 따로 넣을 필요 없다.
 - 실행 결과 화면의 **Artifacts → securereview-logs**에 Semgrep 결과(SARIF)와 LLM 서버 로그가 7일 동안 남는다.
-- 포크에서 온 PR: GitHub가 Secrets와 쓰기 권한을 주지 않는다. 가짜 검토기로 돌고, 댓글을 못 달아도 실패로 표시하지 않으며 결과는 실행 화면 Summary에 남긴다.
+- 저장소 주인·팀원(OWNER, MEMBER, COLLABORATOR)이 아닌 사람이 올린 PR: 공개 저장소에서 Groq 무료 한도를 지키려고 LLM을 부르지 않고 가짜 검토기로 흐름만 보여 준다.
 
 ## 실행
 
