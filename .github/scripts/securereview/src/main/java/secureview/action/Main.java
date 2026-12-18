@@ -128,7 +128,11 @@ public final class Main {
         String repo = requireEnv("GITHUB_REPOSITORY");
         String eventPath = requireEnv("GITHUB_EVENT_PATH");
         String apiUrl = System.getenv().getOrDefault("GITHUB_API_URL", "https://api.github.com");
-        String workspace = System.getenv().getOrDefault("GITHUB_WORKSPACE", ".");
+        // 검토할 PR 코드가 있는 폴더. 워크플로가 검토 프로그램(main)과 PR 코드를 다른 폴더에 받을 때 SR_SOURCE_DIR로 알려 준다
+        String sourceDir = System.getenv("SR_SOURCE_DIR");
+        String workspace = sourceDir != null && !sourceDir.isBlank()
+                ? sourceDir
+                : System.getenv().getOrDefault("GITHUB_WORKSPACE", ".");
 
         JsonNode event = new ObjectMapper().readTree(Path.of(eventPath).toFile());
         JsonNode prNode = event.path("pull_request");
@@ -159,7 +163,8 @@ public final class Main {
                 settings, warnings, OUT::println);
 
         OUT.println("SecuReview: " + repo + " PR #" + pr.number() + " (head " + pr.headSha() + "), 검토기 " + reviewer.name());
-        if (fromFork) {
+        // pull_request_target으로 돌면 포크 PR에도 쓰기 토큰이 와서 댓글을 달 수 있다
+        if (fromFork && !"pull_request_target".equals(System.getenv("GITHUB_EVENT_NAME"))) {
             OUT.println("알림: 포크 저장소(" + headRepo + ")에서 온 PR이에요. GitHub는 포크 PR에 읽기 전용 토큰을 주기 때문에 "
                     + "댓글을 못 달 수 있어요. 그래도 검토는 하고, 결과는 이 실행 화면의 Summary에 남겨요.");
         }
