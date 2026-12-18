@@ -34,12 +34,18 @@ export SR_LLM_PORT="$PORT"
 export MAVEN_OPTS="${MAVEN_OPTS:-} -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8"
 
 cd "$SERVER_DIR"
-chmod +x mvnw
-echo "LLM 서버 빌드 중 (모델: ${SR_LLM_MODEL})"
-./mvnw -q -B compile
+# 빌드 결과(target/classes)와 부품 jar(target/dependency)가 캐시에서 되살아났으면 Maven을 띄우지 않는다
+if [ -f target/classes/secureview/llm/LlmServer.class ] && [ -d target/dependency ]; then
+  echo "LLM 서버 빌드 캐시 사용 (모델: ${SR_LLM_MODEL})"
+else
+  chmod +x mvnw
+  echo "LLM 서버 빌드 중 (모델: ${SR_LLM_MODEL})"
+  ./mvnw -q -B compile dependency:copy-dependencies -DincludeScope=runtime
+fi
 
 # 다음 단계가 끝날 때까지 살아 있도록 백그라운드로 켠다. 작업(job)이 끝나면 GitHub가 정리한다
-nohup ./mvnw -q -B exec:java "-Dexec.mainClass=secureview.llm.LlmServer" > "$LOG" 2>&1 &
+nohup java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 \
+  -cp "target/classes:target/dependency/*" secureview.llm.LlmServer > "$LOG" 2>&1 &
 echo "LLM 서버 시작 (PID $!), 로그: $LOG"
 
 URL="http://127.0.0.1:${PORT}"

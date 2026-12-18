@@ -20,6 +20,15 @@ name: SecuReview
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # main에 검토 프로그램이 바뀌어 들어오면 캐시를 미리 만들어 둔다 (warm-cache 작업).
+  # pull_request 실행이 저장한 캐시는 그 PR 안에서만 보이고, 새 PR은 main 쪽 캐시만 읽을 수 있기 때문이다.
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/securereview.yml
+      - .github/scripts/securereview/**
+      - llm-server/**
+  workflow_dispatch:   # 캐시가 지워졌을 때 Actions 탭에서 손으로 다시 만들기
 
 permissions:
   contents: read        # 코드 읽기
@@ -32,8 +41,61 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # main 코드로만 Gradle·Semgrep·LLM 서버·Maven 캐시를 만든다. PR 코드는 받지 않고, API 키도 쓰지 않는다
+  warm-cache:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SEMGREP_VERSION: '1.188.0'   # review 작업과 같은 값이어야 캐시가 맞는다
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: |
+            .github/scripts/securereview/*.gradle
+            .github/scripts/securereview/gradle/wrapper/gradle-wrapper.properties
+
+      - name: Semgrep 캐시
+        uses: actions/cache@v4
+        with:
+          path: ~/.sr-semgrep
+          key: semgrep-${{ env.SEMGREP_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: LLM 서버 빌드 캐시
+        uses: actions/cache@v4
+        with:
+          path: llm-server/target
+          key: llm-server-${{ runner.os }}-${{ hashFiles('llm-server/pom.xml', 'llm-server/src/main/**') }}
+
+      - name: Maven 캐시
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.m2/wrapper
+          key: maven-${{ runner.os }}-${{ hashFiles('llm-server/pom.xml', 'llm-server/.mvn/wrapper/maven-wrapper.properties') }}
+
+      - name: 캐시할 것 만들기
+        run: |
+          if ! ~/.sr-semgrep/bin/semgrep --version >/dev/null 2>&1; then
+            rm -rf ~/.sr-semgrep
+            python3 -m venv ~/.sr-semgrep
+            ~/.sr-semgrep/bin/pip install --quiet "semgrep==${SEMGREP_VERSION}"
+          fi
+          if [ ! -f llm-server/target/classes/secureview/llm/LlmServer.class ] || [ ! -d llm-server/target/dependency ]; then
+            (cd llm-server && chmod +x mvnw && ./mvnw -q -B compile dependency:copy-dependencies -DincludeScope=runtime)
+          fi
+          (cd .github/scripts/securereview && ./gradlew --no-daemon -q classes)
+
   review:
-    if: github.event.pull_request.draft == false
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -42,6 +104,7 @@ jobs:
       # Groq 무료 하루 한도를 써 버리지 않게 하기 위해서다. 그 밖의 PR은 가짜 검토기로 흐름만 보여 준다.
       HAS_LLM_KEY: ${{ secrets.LLM_API_KEY != '' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association) }}
       PR_DIR: ${{ github.workspace }}/pr-head
+      SEMGREP_VERSION: '1.188.0'   # 캐시 열쇠와 run-semgrep.sh가 같이 쓴다
     steps:
       - name: 검토 프로그램 받기 (PR의 기준 커밋, 믿을 수 있는 코드)
         uses: actions/checkout@v4
@@ -62,7 +125,48 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle   # 캐시 열쇠는 main 쪽 gradle 파일로 정해지고, 캐시에 들어가는 것은 검토 프로그램 부품뿐
+          cache: gradle   # 캐시에 들어가는 것은 검토 프로그램 부품뿐
+          # 캐시 열쇠는 main 쪽 gradle 파일로만 만든다 (지정하지 않으면 pr-head/ 안의 gradle 파일까지 해시된다)
+          cache-dependency-path: |
+            .github/scripts/securereview/*.gradle
+            .github/scripts/securereview/gradle/wrapper/gradle-wrapper.properties
+
+      # Semgrep을 PR마다 새로 설치하지 않도록, 설치한 폴더를 캐시로 되살린다 (열쇠에 버전을 넣음)
+      - name: Semgrep 캐시
+        if: env.HAS_LLM_KEY == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.sr-semgrep
+          key: semgrep-${{ env.SEMGREP_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Semgrep 준비
+        if: env.HAS_LLM_KEY == 'true'
+        run: |
+          # 캐시가 없거나 되살린 것이 안 돌면 새로 설치 (러너 이미지의 python이 바뀌어도 안전)
+          if ! ~/.sr-semgrep/bin/semgrep --version >/dev/null 2>&1; then
+            rm -rf ~/.sr-semgrep
+            python3 -m venv ~/.sr-semgrep
+            ~/.sr-semgrep/bin/pip install --quiet "semgrep==${SEMGREP_VERSION}"
+          fi
+          echo "$HOME/.sr-semgrep/bin" >> "$GITHUB_PATH"   # run-semgrep.sh는 semgrep이 있으면 설치를 건너뛴다
+
+      # LLM 서버 빌드 결과(클래스 + 부품 jar). 열쇠는 main 쪽 llm-server 파일로만 만든다
+      - name: LLM 서버 빌드 캐시
+        if: env.HAS_LLM_KEY == 'true'
+        uses: actions/cache@v4
+        with:
+          path: llm-server/target
+          key: llm-server-${{ runner.os }}-${{ hashFiles('llm-server/pom.xml', 'llm-server/src/main/**') }}
+
+      # 빌드 캐시가 안 맞을 때 쓰는 Maven 부품·Maven 자체(mvnw) 캐시
+      - name: Maven 캐시
+        if: env.HAS_LLM_KEY == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.m2/wrapper
+          key: maven-${{ runner.os }}-${{ hashFiles('llm-server/pom.xml', 'llm-server/.mvn/wrapper/maven-wrapper.properties') }}
 
       - name: 정적 분석 (Semgrep, 바뀐 Java 파일만)
         id: semgrep
