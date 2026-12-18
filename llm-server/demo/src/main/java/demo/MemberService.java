@@ -20,8 +20,10 @@ public class MemberService {
 
     // 1) 이메일로 회원 찾기: 문자열을 이어 붙인 SQL (SQL 삽입)
     public ResultSet findByEmail(String email) throws SQLException {
-        String sql = "SELECT * FROM members WHERE email = '" + email + "'";
-        return connection.createStatement().executeQuery(sql);
+        String sql = "SELECT * FROM members WHERE email = ?";
+        PreparedStatement pstmt = connection.prepareStatement(sql);
+        pstmt.setString(1, email);
+        return pstmt.executeQuery();
     }
 
     // 2) 아이디로 회원 찾기: PreparedStatement로 안전하게 바인딩
