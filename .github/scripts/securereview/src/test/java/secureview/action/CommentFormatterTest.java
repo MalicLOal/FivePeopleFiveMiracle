@@ -7,9 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import secureview.action.diff.DiffParser;
+import secureview.action.diff.Hunk;
 import secureview.action.review.CodeFix;
+import secureview.action.review.ResultValidator;
 import secureview.action.review.ReviewFinding;
 import secureview.action.review.Verdicts;
+import secureview.action.validation.FixChecker;
 
 class CommentFormatterTest {
 
@@ -42,6 +46,32 @@ class CommentFormatterTest {
         assertTrue(body.contains("! 2 │ b    ◀ 여기"), "고친 코드가 없어도 문제 줄을 앞뒤 코드와 함께 보여 준다: " + body);
         assertFalse(body.contains("```suggestion"), body);
         assertTrue(body.contains("<!-- securereview-id: id1@sha -->"), body);
+    }
+
+    @Test
+    void 요약은_고친_코드가_실제로_있는_곳에만_바꿀_코드가_있다고_말한다() {
+        Hunk hunk = new DiffParser().parse(
+                "diff --git a/A.java b/A.java\n+++ b/A.java\n@@ -0,0 +1,3 @@\n+a\n+b\n+c\n").get(0).hunks().get(0);
+        ReviewReport r = new ReviewReport();
+        r.totalHunks = 1;
+        r.reviewedHunks = 1;
+        for (int line = 1; line <= 3; line++) {
+            r.inline.add(new ResultValidator.Placed(hunk, new ReviewFinding("id" + line, "CWE-89", "HIGH", line, line,
+                    "SQL", Verdicts.TRUE_POSITIVE, 0.9, "설명", List.of(line), "방향",
+                    line == 2 ? null : new CodeFix(line, line, "x"))));
+        }
+        r.fixChecks.put("id3", new FixChecker.Check(FixChecker.Status.FAILED, "대상 경고 잔존"));
+
+        String[] lines = CommentFormatter.summary(r, "abcdef1234").split("\n");
+        String has = "바꿀 코드가 있어요";
+        assertTrue(lineWith(lines, " 1번 줄").contains(has));
+        assertFalse(lineWith(lines, " 2번 줄").contains(has), "AI가 고친 코드를 만들지 못함");
+        assertFalse(lineWith(lines, " 3번 줄").contains(has), "자동 검사를 통과하지 못해 코드를 숨김");
+        assertTrue(String.join("\n", lines).contains("2곳은 고친 코드 없이 설명만"));
+    }
+
+    private static String lineWith(String[] lines, String part) {
+        return java.util.Arrays.stream(lines).filter(l -> l.contains(part)).findFirst().orElseThrow();
     }
 
     @Test
