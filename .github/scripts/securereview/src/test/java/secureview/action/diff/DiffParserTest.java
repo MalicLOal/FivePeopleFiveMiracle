@@ -120,4 +120,28 @@ class DiffParserTest {
         assertNotEquals(id1, id3);
         assertEquals(64, id1.length());
     }
+
+    @Test
+    void 한글_파일_이름을_원래_이름으로_읽는다() {
+        // git은 영어가 아닌 이름을 "\355\232..."(UTF-8 바이트의 8진수)로 바꾸고 따옴표로 감싼다
+        String quoted = "src/\\355\\232\\214\\354\\233\\220.java";
+        List<FileDiff> files = parser.parse(String.join("\n",
+                "diff --git \"a/" + quoted + "\" \"b/" + quoted + "\"",
+                "new file mode 100644",
+                "--- /dev/null",
+                "+++ \"b/" + quoted + "\"",
+                "@@ -0,0 +1 @@",
+                "+class A {}",
+                ""));
+        assertEquals("src/회원.java", files.get(0).path());
+        assertEquals("src/회원.java", files.get(0).hunks().get(0).filePath());
+        assertEquals(1, new HunkFilter(HunkFilter.Limits.defaults()).filter(files).selected().size());
+    }
+
+    @Test
+    void 머리말만_있는_한글_파일_이름도_읽는다() {
+        List<FileDiff> files = parser.parse(
+                "diff --git \"a/\\352\\260\\200.java\" \"b/\\352\\260\\200.java\"\nBinary files differ\n");
+        assertEquals("가.java", files.get(0).path());
+    }
 }

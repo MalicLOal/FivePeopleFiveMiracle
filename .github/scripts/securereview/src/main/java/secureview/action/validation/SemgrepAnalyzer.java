@@ -76,7 +76,7 @@ public final class SemgrepAnalyzer implements SuggestionValidator.Analyzer {
     /** 파일 하나를 검사해 경고 목록을 돌려준다. Semgrep이 실패하면 예외 (검증은 실패로 처리된다) */
     public List<Hit> hits(String path, String source) throws Exception {
         String name = Path.of(path.replace('\\', '/')).getFileName().toString();
-        if (!name.matches("[A-Za-z0-9_$.-]{1,200}\\.java")) {
+        if (!name.matches("[\\p{L}\\p{N}_$.-]{1,200}\\.java")) {
             throw new IOException("Java 파일 이름이 아님: " + name);
         }
         Path dir = Files.createTempDirectory("sr-semgrep-");

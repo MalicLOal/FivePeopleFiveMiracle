@@ -1,5 +1,6 @@
 package secureview.action.diff;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -51,7 +52,7 @@ public final class DiffParser {
                 if (line.equals("--- /dev/null")) {
                     file.newFile = true;
                 } else if (line.startsWith("+++ ")) {
-                    String p = line.substring(4).trim();
+                    String p = unquote(line.substring(4).trim());
                     if (p.equals("/dev/null")) {
                         file.deleted = true;
                     } else {
@@ -89,12 +90,37 @@ public final class DiffParser {
     }
 
     private static String pathFromDiffGit(String line) {
+        int quoted = line.lastIndexOf(" \"b/");
+        if (quoted >= 0) {
+            return stripPrefix(unquote(line.substring(quoted + 1).trim()));
+        }
         int idx = line.lastIndexOf(" b/");
         return idx >= 0 ? line.substring(idx + 3) : line.substring("diff --git ".length());
     }
 
     private static String stripPrefix(String p) {
         return p.startsWith("b/") ? p.substring(2) : p;
+    }
+
+    /** git은 한글 같은 이름을 "b/\\355\\232..."(UTF-8 바이트의 8진수)로 바꾸고 따옴표로 감싼다. 원래 이름으로 되돌린다 */
+    private static String unquote(String p) {
+        if (p.length() < 2 || !p.startsWith("\"") || !p.endsWith("\"")) {
+            return p;
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] b = p.substring(1, p.length() - 1).getBytes(StandardCharsets.UTF_8);
+        for (int i = 0; i < b.length; i++) {
+            if (b[i] != '\\' || i + 1 >= b.length) {
+                out.write(b[i]);
+            } else if (b[i + 1] >= '0' && b[i + 1] <= '3' && i + 3 < b.length) {
+                out.write((b[i + 1] - '0') * 64 + (b[i + 2] - '0') * 8 + (b[i + 3] - '0'));
+                i += 3;
+            } else {
+                i++;
+                out.write(b[i] == 't' ? '\t' : b[i] == 'n' ? '\n' : b[i]);
+            }
+        }
+        return out.toString(StandardCharsets.UTF_8);
     }
 
     static String sha256(String text) {
