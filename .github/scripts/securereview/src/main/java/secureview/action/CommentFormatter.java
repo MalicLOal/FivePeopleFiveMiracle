@@ -442,7 +442,11 @@ public final class CommentFormatter {
         } else if (totalTp > 0) {
             sb.append("이번 PR에서 **고칠 곳 ").append(totalTp).append("곳**을 찾았어요.");
             if (!r.inline.isEmpty()) {
-                sb.append(" 어떤 코드를 어떻게 바꾸면 되는지는 **Files changed** 탭의 변경 덩어리 댓글에 코드로 달아 두었어요.");
+                sb.append(" 어떤 코드를 어떻게 바꾸면 되는지는 **Files changed** 탭의 변경 덩어리 댓글에 달아 두었어요.");
+                long withoutCode = r.inline.stream().filter(p -> !hasCode(r, p)).count();
+                if (withoutCode > 0) {
+                    sb.append(" 그중 ").append(withoutCode).append("곳은 고친 코드 없이 설명만 있어요.");
+                }
             }
             sb.append(" 이 댓글은 PR 전체를 보고 정리한 리뷰예요.\n\n");
         } else if (r.failed.isEmpty() && !r.undecided.isEmpty()) {
@@ -462,7 +466,8 @@ public final class CommentFormatter {
             sb.append("### 🔴 고칠 곳 한눈에 보기\n\n");
             int n = 1;
             for (Placed p : r.inline) {
-                findingLine(sb, n++, p, "변경 덩어리 댓글에 바꿀 코드가 있어요");
+                findingLine(sb, n++, p, hasCode(r, p) ? "변경 덩어리 댓글에 바꿀 코드가 있어요"
+                        : "변경 덩어리 댓글에 고치는 방법 설명이 있어요");
             }
             for (Placed p : r.unplaced) {
                 findingLine(sb, n++, p, "줄 댓글을 달지 못해 아래 🟠에 적었어요");
@@ -577,6 +582,12 @@ public final class CommentFormatter {
             sb.append(" (").append(a.unknown()).append("곳은 파일이 이번 PR에서 빠져 확인하지 못했어요)");
         }
         sb.append("\n\n<sub>정적 분석(Semgrep)으로 같은 경고가 이번 커밋에도 남아 있는지 비교한 결과예요.</sub>\n\n");
+    }
+
+    /** 댓글에 고친 코드가 실제로 있는지. AI가 만들지 못했거나 자동 검사에서 떨어져 숨긴 것은 없는 것으로 본다 */
+    private static boolean hasCode(ReviewReport r, Placed p) {
+        FixChecker.Check check = r.fixChecks.get(p.finding().id());
+        return p.finding().fix() != null && (check == null || check.status() != FixChecker.Status.FAILED);
     }
 
     private static void findingLine(StringBuilder sb, int n, Placed p, String where) {
