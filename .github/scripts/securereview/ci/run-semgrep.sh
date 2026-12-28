@@ -16,7 +16,8 @@ empty_sarif() {
 }
 
 # 1. 바뀐 파일 목록 (삭제된 파일은 빼고 .java만)
-mapfile -t CHANGED < <(gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --name-only | grep -E '\.java$' || true)
+# gh pr diff --name-only는 한글 이름을 "\355\232..."로 바꿔서 .java로 알아보지 못한다. API는 원래 이름을 준다
+mapfile -t CHANGED < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" --paginate --jq '.[].filename' | grep -E '\.java$' || true)
 FILES=()
 for f in "${CHANGED[@]}"; do
   [ -f "$f" ] && FILES+=("$f")
