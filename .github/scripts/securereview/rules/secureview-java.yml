@@ -132,35 +132,42 @@ rules:
             - pattern-not: (java.io.File $F)
             - pattern-not: (java.nio.file.Path $P)
 
-  # 기준 폴더.resolve(값). 정규화(normalize, toRealPath)를 거치는 코드는 우리가 권하는 수정안이라 잡지 않는다.
+  # 기준 폴더에 값을 이어 붙이는 코드. startsWith로 기준 폴더 안인지 검사하면 우리가 권하는 수정안이라 잡지 않는다.
   # (잡으면 수정안 자동 검사가 올바른 수정을 "새 경고"로 거절한다)
   - id: path-traversal-resolve
     languages: [java]
     severity: WARNING
     message: >-
-      기준 폴더에 상수가 아닌 값을 이어 붙이고 정규화하지 않아요. 사용자 입력이 섞이면 "../" 같은 값으로 다른 폴더의 파일을 읽거나 쓸 수 있어요.
+      기준 폴더에 상수가 아닌 값을 이어 붙이고, 결과가 기준 폴더 안인지 검사하지 않아요. 사용자 입력이 섞이면 "../" 같은 값으로 다른 폴더의 파일을 읽거나 쓸 수 있어요.
     metadata:
       cwe: "CWE-22: Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')"
       category: security
       security-severity: "7.5"
     patterns:
-      - pattern: (java.nio.file.Path $BASE).resolve($PATH)
-      - pattern-not: $BASE.resolve("...")
+      - pattern-either:
+          - pattern: (java.nio.file.Path $BASE).resolve($PATH)
+          - pattern: java.nio.file.Paths.get("...", ..., $PATH, ...)
+          - pattern: java.nio.file.Path.of("...", ..., $PATH, ...)
       - metavariable-pattern:
           metavariable: $PATH
           patterns:
+            - pattern-not: |
+                "..."
             - pattern-not: (java.nio.file.Path $P)
-      - pattern-not-inside: $BASE.resolve($PATH).normalize()
-      - pattern-not-inside: $BASE.resolve($PATH).toAbsolutePath().normalize()
-      - pattern-not-inside: $BASE.resolve($PATH).toRealPath(...)
       - pattern-not-inside: |
-          $T $V = $BASE.resolve($PATH);
+          $T $V = $INIT;
           ...
-          <... $V.normalize() ...>;
+          if (<... $V.startsWith(...) ...>) { ... }
       - pattern-not-inside: |
-          $T $V = $BASE.resolve($PATH);
+          $T $V = $INIT;
           ...
-          if (<... $V.normalize() ...>) { ... }
+          if (<... $V.$NORM().startsWith(...) ...>) { ... }
+      - pattern-not-inside: |
+          $T $V = $INIT;
+          ...
+          $T2 $N = <... $V.$NORM() ...>;
+          ...
+          if (<... $N.startsWith(...) ...>) { ... }
 
   - id: xss-servlet-writer
     languages: [java]
@@ -187,12 +194,13 @@ rules:
               metavariable: $GET
               regex: ^(getParameter|getParameterValues|getParameterMap|getParameterNames|getHeader|getHeaders|getHeaderNames|getQueryString|getCookies|getRequestURI|getPathInfo|getInputStream|getReader)$
       - patterns:
-          - pattern-inside: |
+          - pattern: |
               $RET $FUNC(..., @$ANNO(...) $TYPE $PARAM, ...) { ... }
           - metavariable-regex:
               metavariable: $ANNO
               regex: ^(RequestParam|PathVariable|RequestHeader|CookieValue)$
-          - pattern: $PARAM
+          # 매개변수 선언만 출발점으로 본다. 쓰인 곳마다 출발점이면 t = t.replace(...)로 고친 값도 위험하다고 본다
+          - focus-metavariable: $PARAM
     # StringBuilder에 모았다가 한 번에 쓰는 경우
     pattern-propagators:
       - pattern: $SB.append($VALUE)
@@ -237,7 +245,12 @@ rules:
               - pattern-inside: |
                   @ResponseBody
                   $RET $FUNC(...) { ... }
-          - pattern: $HTML + $OUT
+              - pattern-inside: |
+                  ResponseEntity<$BODY> $FUNC(...) { ... }
+          - pattern-either:
+              - pattern: $HTML + $OUT
+              - pattern: String.format($HTML, ..., $OUT, ...)
+              - pattern: $HTML.formatted(..., $OUT, ...)
           - metavariable-regex:
               metavariable: $HTML
               regex: (?s).*"[^"]*<[a-zA-Z!/].*
