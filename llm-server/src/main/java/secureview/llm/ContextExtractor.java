@@ -9,6 +9,9 @@ import com.github.javaparser.ast.Node;
 import com.github.javaparser.ast.body.CallableDeclaration;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.FieldDeclaration;
+import com.github.javaparser.ast.body.MethodDeclaration;
+import com.github.javaparser.ast.body.TypeDeclaration;
+import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.expr.SimpleName;
 
 import java.util.Comparator;
@@ -30,6 +33,9 @@ public final class ContextExtractor {
 
     static final int WINDOW = 30;
     static final int MAX_FUNCTION_LINES = 150;
+    /** 함께 보내는 도우미 메서드의 길이와 개수 상한. 길게 보내면 LLM 사용 한도를 빨리 쓴다. */
+    static final int MAX_HELPER_LINES = 15;
+    static final int MAX_HELPERS = 3;
 
     public CodeContext extract(Finding finding, String source) {
         List<String> lines = source.lines().toList();
@@ -41,6 +47,9 @@ public final class ContextExtractor {
         if (range.isPresent() && range.get().end.line - range.get().begin.line + 1 <= MAX_FUNCTION_LINES) {
             SortedMap<Integer, String> related = new TreeMap<>();
             for (int line : fieldLinesUsedBy(function.get())) {
+                related.put(line, lines.get(line - 1));
+            }
+            for (int line : helperLinesCalledBy(function.get())) {
                 related.put(line, lines.get(line - 1));
             }
             int start = range.get().begin.line;
@@ -83,6 +92,26 @@ public final class ContextExtractor {
                 .<CallableDeclaration<?>>map(c -> c)
                 .filter(c -> c.getRange().filter(r -> r.begin.line <= line && line <= r.end.line).isPresent())
                 .min(Comparator.comparingInt(c -> c.getRange().get().end.line - c.getRange().get().begin.line));
+    }
+
+    /** 함수가 부르는 같은 파일의 짧은 메서드 라인들. f(), this.f(), 같은 파일의 클래스.f()만 본다. */
+    private static List<Integer> helperLinesCalledBy(CallableDeclaration<?> function) {
+        CompilationUnit unit = function.findCompilationUnit().orElseThrow();
+        Set<String> types = unit.findAll(TypeDeclaration.class).stream()
+                .map(t -> t.getNameAsString())
+                .collect(Collectors.toSet());
+        return unit.findAll(MethodDeclaration.class).stream()
+                .filter(m -> m != function && m.getBody().isPresent() && m.getRange().isPresent())
+                .filter(m -> !m.isAncestorOf(function) && !function.isAncestorOf(m))
+                .filter(m -> m.getRange().get().end.line - m.getRange().get().begin.line + 1 <= MAX_HELPER_LINES)
+                .filter(m -> function.findAll(MethodCallExpr.class).stream().anyMatch(c ->
+                        c.getNameAsString().equals(m.getNameAsString())
+                                && c.getArguments().size() == m.getParameters().size()
+                                && c.getScope().map(s -> s.isThisExpr() || types.contains(s.toString())).orElse(true)))
+                .limit(MAX_HELPERS)
+                .map(m -> m.getRange().get())
+                .flatMap(r -> IntStream.rangeClosed(r.begin.line, r.end.line).boxed())
+                .toList();
     }
 
     /** 함수 안에 이름이 나오는, 바깥 클래스의 필드 선언 라인들. */
