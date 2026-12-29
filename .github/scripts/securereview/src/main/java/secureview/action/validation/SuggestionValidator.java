@@ -18,7 +18,8 @@ public final class SuggestionValidator {
         if (analyzer == null || targets.isEmpty()) return new Result(false, "독립 분석기/경고 식별자 미연결");
         try {
             String patched = apply(source, fixes);
-            if (patched.equals(source) || !syntaxOk(patched)) return new Result(false, "변경 없음 또는 Java 구문 오류");
+            // 원래 파일부터 읽지 못하면(Java 21 문법 등) 수정안의 문법은 판단할 수 없다
+            if (patched.equals(source) || !syntaxOk(patched) && syntaxOk(source)) return new Result(false, "변경 없음 또는 Java 구문 오류");
             Set<Warning> before = Set.copyOf(analyzer.scan(path, source));
             Set<Warning> after = Set.copyOf(analyzer.scan(path, patched));
             if (!before.containsAll(targets)) return new Result(false, "기존 경고 재현 실패");

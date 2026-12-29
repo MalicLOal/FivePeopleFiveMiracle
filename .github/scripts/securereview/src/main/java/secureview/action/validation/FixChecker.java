@@ -80,6 +80,9 @@ public final class FixChecker {
                     (p, s) -> s.equals(source)
                             ? before.stream().map(SemgrepAnalyzer.Hit::warning).collect(Collectors.toSet())
                             : analyzer.hits(p, s).stream().map(SemgrepAnalyzer.Hit::warning).collect(Collectors.toSet()));
+            if (r.passed() && !SuggestionValidator.syntaxOk(source)) {
+                return new Check(Status.NOT_CHECKED, "원래 파일을 Java 17 문법으로 읽지 못해 수정안의 문법을 확인하지 못함");
+            }
             return new Check(r.passed() ? Status.PASSED : Status.FAILED, r.reason());
         } catch (Exception e) {
             return new Check(Status.NOT_CHECKED, "검사 중 오류: " + e.getMessage());
