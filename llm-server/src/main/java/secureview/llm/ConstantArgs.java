@@ -8,6 +8,7 @@ import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.CallableDeclaration;
+import com.github.javaparser.ast.body.EnumDeclaration;
 import com.github.javaparser.ast.body.Parameter;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.*;
@@ -51,13 +52,14 @@ final class ConstantArgs {
                     "RandomAccessFile"), false),
             79, new Sink(Set.of("print", "println", "write", "format", "printf", "append"), Set.of(), false));
 
-    /** 상수 문자열에 써도 결과가 상수인 String 메서드. */
+    /** 상수에 써도 결과가 상수인 메서드. name은 enum, 나머지는 String. */
     private static final Set<String> PURE = Set.of("toString", "trim", "strip", "substring", "toLowerCase", "toUpperCase",
             "intern", "replace", "replaceAll", "replaceFirst", "concat", "charAt", "valueOf", "format", "join", "split",
-            "length", "toCharArray", "getBytes");
+            "length", "toCharArray", "getBytes", "name");
 
-    private static final Set<String> NUMBERS = Set.of("byte", "short", "int", "long", "float", "double", "boolean",
-            "Byte", "Short", "Integer", "Long", "Float", "Double", "Boolean");
+    private static final Set<String> SAFE_TYPES = Set.of("byte", "short", "int", "long", "float", "double", "boolean",
+            "Byte", "Short", "Integer", "Long", "Float", "Double", "Boolean", "BigInteger", "BigDecimal",
+            "UUID", "LocalDate", "LocalTime", "LocalDateTime", "Instant");
 
     private ConstantArgs() {
     }
@@ -69,7 +71,7 @@ final class ConstantArgs {
     /**
      * source의 line에 있는 위험한 호출의 인자가 모두 공격자가 바꿀 수 없는 값으로만 만들어지면 true. 같은 파일의 메서드 호출은 따라간다.
      * 상수가 아니어도 공격자가 바꿀 수 없다고 보는 값은 두 가지다: System.getProperty("...")와 대문자 이름의 필드(Utils.TESTFILES_DIR 같은 상수 관례).
-     * 숫자 타입의 매개변수와 지역 변수는 값이 바뀌어도 코드를 넣을 수 없어 안전하다고 본다.
+     * 숫자·날짜·UUID 타입과 같은 파일의 enum인 매개변수와 지역 변수는 값이 바뀌어도 코드를 넣을 수 없어 안전하다고 본다.
      */
     static boolean isConstant(String source, int line, int cwe) {
         Sink spec = SINKS.get(cwe);
@@ -77,7 +79,7 @@ final class ConstantArgs {
             return false;
         }
         ParseResult<CompilationUnit> parsed = new JavaParser(
-                new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17)).parse(source);
+                new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)).parse(source);
         if (!parsed.isSuccessful() || parsed.getResult().isEmpty()) {
             return false;
         }
@@ -99,7 +101,7 @@ final class ConstantArgs {
         State start = new State();
         for (Object p : function.get().getParameters()) {
             Parameter parameter = (Parameter) p;
-            if (isNumber(parameter.getType())) {
+            if (isSafeType(parameter.getType(), unit)) {
                 start.vars.put(parameter.getNameAsString(), Scalar.SAFE);
             }
         }
@@ -107,9 +109,11 @@ final class ConstantArgs {
         return interpreter.allSinksConstant();
     }
 
-    /** 숫자·boolean 타입. 공격자가 값을 바꿔도 SQL이나 명령을 넣을 수 없다. 배열과 char는 뺀다. */
-    private static boolean isNumber(Type type) {
-        return NUMBERS.contains(type.asString().replaceFirst("^java\\.lang\\.", ""));
+    /** 숫자·날짜처럼 형식이 정해진 타입과 같은 파일의 enum. 공격자가 값을 바꿔도 SQL이나 명령을 넣을 수 없다. 배열과 char는 뺀다. */
+    private static boolean isSafeType(Type type, CompilationUnit unit) {
+        String name = type.asString().replaceFirst("^java\\.(lang|util|time|math)\\.", "");
+        return SAFE_TYPES.contains(name)
+                || unit.findAll(EnumDeclaration.class).stream().anyMatch(d -> d.getNameAsString().equals(name));
     }
 
     private static boolean isSink(Expression e, Sink spec) {
@@ -223,6 +227,7 @@ final class ConstantArgs {
     private static final class Interpreter {
         private final Map<Expression, Boolean> sinks = new LinkedHashMap<>();
         private final Sink spec;
+        private final CompilationUnit unit;
         /** StringBuilder·StringBuffer 변수. 문자열과 달리 다른 메서드에 넘기면 바뀔 수 있다. */
         private final Set<String> builders = new java.util.HashSet<>();
 
@@ -241,6 +246,7 @@ final class ConstantArgs {
 
         Interpreter(List<Expression> sinks, CompilationUnit unit, Sink spec) {
             this.spec = spec;
+            this.unit = unit;
             sinks.forEach(s -> this.sinks.put(s, null));
             methods = unit.findAll(MethodDeclaration.class);
             unit.findAll(ClassOrInterfaceDeclaration.class).forEach(c -> classes.add(c.getNameAsString()));
@@ -517,7 +523,7 @@ final class ConstantArgs {
                         builders.add(v.getNameAsString());
                     }
                     Value value = v.getInitializer().map(i -> eval(i, st)).orElse(Scalar.SAFE);
-                    if (isNumber(v.getType()) && !value.allConstant()) {
+                    if (isSafeType(v.getType(), unit) && !value.allConstant()) {
                         value = Scalar.SAFE;
                     }
                     st.vars.put(v.getNameAsString(), alias(v.getInitializer().orElse(null), v.getNameAsString(), value, st));
@@ -670,6 +676,9 @@ final class ConstantArgs {
             if (name.equals("getProperty") && argsConstant
                     && scope.map(Object::toString).filter(s -> s.equals("System") || s.equals("java.lang.System")).isPresent()) {
                 return Scalar.SAFE; // 시스템 속성은 서버 설정이라 요청으로 바꿀 수 없다
+            }
+            if (name.equals("nCopies") && args.size() == 2 && scope.filter(s -> s.toString().endsWith("Collections")).isPresent()) {
+                return new ListValue(List.of(args.get(1).asScalar()), false); // IN (?, ?, ?)의 물음표
             }
             boolean stringStatic = scope.filter(s -> s.toString().equals("String") || s.toString().equals("java.lang.String")).isPresent();
             if (PURE.contains(name) && (stringStatic || receiver instanceof Scalar)) {

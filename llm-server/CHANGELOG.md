@@ -4,6 +4,8 @@
 
 ## 다음 버전
 - **숫자 값 오탐 수정:** `LIMIT " + size`처럼 `int`·`long` 같은 숫자 타입만 이어 붙인 코드를 LLM이 SQL 삽입으로 판정하던 문제. 숫자 타입의 매개변수와 지역 변수에는 코드를 넣을 수 없으므로 `ConstantArgs`가 LLM 없이 오탐으로 판정한다. OWASP Benchmark 진짜 취약점 733건 중 잘못 거른 것은 0건
+- **형식이 정해진 값 오탐 수정:** 날짜, `UUID`, `BigDecimal`, 같은 파일의 enum, `IN (?, ?)`의 물음표 반복(`Collections.nCopies`)도 같은 이유로 안전하다고 본다
+- **Java 21 문법:** 레코드 패턴이나 패턴 switch가 있는 파일에서 함수를 찾지 못해 앞뒤 30줄만 LLM에 보내고, 상수 판정과 수정안 확인도 하지 못하던 문제
 
 ## v1.3.1 (2026-12-06) — OpenAI 형식 외부 API를 기본으로
 - `SR_LLM_PROVIDER`가 없어도 OpenAI 형식 외부 API(`OpenAiCompatibleClient`)를 쓴다. 주소·모델 기본값은 Groq, `openai/gpt-oss-120b`라서 `SR_LLM_API_KEY`만 넣으면 된다. 로컬 Ollama는 `SR_LLM_PROVIDER=ollama`

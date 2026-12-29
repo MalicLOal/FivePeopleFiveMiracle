@@ -74,7 +74,7 @@ public final class ContextExtractor {
     private static Optional<CallableDeclaration<?>> javaCallableAt(String source, int line) {
         // JavaParser 객체는 스레드 간에 공유하면 결과가 섞이므로 호출마다 새로 만든다.
         ParseResult<CompilationUnit> result = new JavaParser(
-                new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17)).parse(source);
+                new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)).parse(source);
         if (!result.isSuccessful() || result.getResult().isEmpty()) {
             return Optional.empty();
         }

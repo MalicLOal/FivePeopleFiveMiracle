@@ -37,6 +37,28 @@ class ContextExtractorTest {
     }
 
     @Test
+    void java21SyntaxStillReturnsWholeMethod() {
+        String src = """
+                class A {
+                    record P(String name) {}
+
+                    String bad(Object o) {
+                        return switch (o) {
+                            case P(String name) -> run("x" + name);
+                            case Integer i when i > 0 -> "n";
+                            default -> "";
+                        };
+                    }
+                }
+                """;
+        CodeContext ctx = extractor.extract(at("A.java", 6), src);
+
+        assertTrue(ctx.wholeFunction());
+        assertEquals(4, ctx.startLine());
+        assertEquals(10, ctx.endLine());
+    }
+
+    @Test
     void javaIncludesOnlyFieldsUsedByMethod() {
         String src = """
                 class A {
