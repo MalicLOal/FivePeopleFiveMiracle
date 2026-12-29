@@ -69,7 +69,7 @@ public final class JudgeService {
     }
 
     static Verdict constantArgs(Finding finding) {
-        String why = "위험한 호출에 들어가는 값이 상수로만 만들어져 공격자가 바꿀 수 없습니다. (LLM 없이 코드로 계산한 판정)";
+        String why = "위험한 호출에 들어가는 값이 상수나 숫자로만 만들어져 공격자가 코드를 넣을 수 없습니다. (LLM 없이 코드로 계산한 판정)";
         return new Verdict(Verdict.Result.LIKELY_FALSE_POSITIVE, 1.0, List.of(finding.startLine()), why,
                 new Verdict.Explanation("오탐으로 추정됩니다.", why, ""));
     }
