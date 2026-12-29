@@ -56,6 +56,30 @@ rules:
               regex: ^(query|queryForObject|queryForList|queryForMap|queryForRowSet|queryForStream|queryForInt|queryForLong|update|batchUpdate)$
           - pattern-not: $OBJ.$METHOD("...", ...)
 
+  # MyBatis 어노테이션의 ${}. #{}와 달리 값이 SQL 문장에 그대로 들어간다
+  - id: sql-injection-mybatis-annotation
+    languages: [java]
+    severity: ERROR
+    message: >-
+      MyBatis의 ${}는 값을 SQL 문장에 그대로 끼워 넣어요. 사용자 입력이 섞이면 SQL 삽입이 가능해요. 값에는 #{}를 쓰세요.
+    metadata:
+      cwe: "CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')"
+      category: security
+      security-severity: "8.0"
+    patterns:
+      - pattern-either:
+          - pattern: '@$ANNO($SQL)'
+          - pattern: '@$ANNO({..., $SQL, ...})'
+          - pattern: '@$ANNO(value = $SQL)'
+          - pattern: '@$ANNO(value = {..., $SQL, ...})'
+      - metavariable-regex:
+          metavariable: $ANNO
+          regex: ^(Select|Insert|Update|Delete)$
+      - metavariable-regex:
+          metavariable: $SQL
+          regex: (?s)^".*\$\{.*
+      - focus-metavariable: $SQL
+
   - id: command-injection-runtime-exec
     languages: [java]
     severity: ERROR
@@ -120,6 +144,8 @@ rules:
           - pattern: new java.io.FileReader($PATH, ...)
           - pattern: new java.io.FileWriter($PATH, ...)
           - pattern: new java.io.RandomAccessFile($PATH, ...)
+          - pattern: new org.springframework.core.io.FileSystemResource($PATH)
+          - pattern: new org.springframework.core.io.UrlResource($PATH)
           - pattern: java.nio.file.Paths.get($PATH, ...)
           - pattern: java.nio.file.Path.of($PATH, ...)
       - metavariable-pattern:
@@ -129,6 +155,7 @@ rules:
                 "..."
             # 이미 File/Path 객체를 넘기는 경우는 그 객체를 만든 곳에서 잡는다
             - pattern-not: $X.toFile()
+            - pattern-not: $X.toUri()
             - pattern-not: (java.io.File $F)
             - pattern-not: (java.nio.file.Path $P)
 
