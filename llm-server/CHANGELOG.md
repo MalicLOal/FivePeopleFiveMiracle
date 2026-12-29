@@ -2,6 +2,9 @@
 
 모든 버전은 Git 태그로 남아 있다. 특정 버전을 보려면 `git checkout v0.1.0`을 실행한다.
 
+## 다음 버전
+- **숫자 값 오탐 수정:** `LIMIT " + size`처럼 `int`·`long` 같은 숫자 타입만 이어 붙인 코드를 LLM이 SQL 삽입으로 판정하던 문제. 숫자 타입의 매개변수와 지역 변수에는 코드를 넣을 수 없으므로 `ConstantArgs`가 LLM 없이 오탐으로 판정한다. OWASP Benchmark 진짜 취약점 733건 중 잘못 거른 것은 0건
+
 ## v1.3.1 (2026-12-06) — OpenAI 형식 외부 API를 기본으로
 - `SR_LLM_PROVIDER`가 없어도 OpenAI 형식 외부 API(`OpenAiCompatibleClient`)를 쓴다. 주소·모델 기본값은 Groq, `openai/gpt-oss-120b`라서 `SR_LLM_API_KEY`만 넣으면 된다. 로컬 Ollama는 `SR_LLM_PROVIDER=ollama`
 - `SR_LLM_PROVIDER=openai`와 기존 변수는 그대로 동작한다

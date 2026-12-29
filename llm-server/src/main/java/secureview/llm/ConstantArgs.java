@@ -8,9 +8,11 @@ import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.CallableDeclaration;
+import com.github.javaparser.ast.body.Parameter;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.stmt.*;
+import com.github.javaparser.ast.type.Type;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -54,6 +56,9 @@ final class ConstantArgs {
             "intern", "replace", "replaceAll", "replaceFirst", "concat", "charAt", "valueOf", "format", "join", "split",
             "length", "toCharArray", "getBytes");
 
+    private static final Set<String> NUMBERS = Set.of("byte", "short", "int", "long", "float", "double", "boolean",
+            "Byte", "Short", "Integer", "Long", "Float", "Double", "Boolean");
+
     private ConstantArgs() {
     }
 
@@ -64,6 +69,7 @@ final class ConstantArgs {
     /**
      * source의 line에 있는 위험한 호출의 인자가 모두 공격자가 바꿀 수 없는 값으로만 만들어지면 true. 같은 파일의 메서드 호출은 따라간다.
      * 상수가 아니어도 공격자가 바꿀 수 없다고 보는 값은 두 가지다: System.getProperty("...")와 대문자 이름의 필드(Utils.TESTFILES_DIR 같은 상수 관례).
+     * 숫자 타입의 매개변수와 지역 변수는 값이 바뀌어도 코드를 넣을 수 없어 안전하다고 본다.
      */
     static boolean isConstant(String source, int line, int cwe) {
         Sink spec = SINKS.get(cwe);
@@ -90,8 +96,20 @@ final class ConstantArgs {
             return false;
         }
         Interpreter interpreter = new Interpreter(sinks, unit, spec);
-        function.get().findFirst(BlockStmt.class).ifPresent(b -> interpreter.exec((BlockStmt) b, new State()));
+        State start = new State();
+        for (Object p : function.get().getParameters()) {
+            Parameter parameter = (Parameter) p;
+            if (isNumber(parameter.getType())) {
+                start.vars.put(parameter.getNameAsString(), Scalar.SAFE);
+            }
+        }
+        function.get().findFirst(BlockStmt.class).ifPresent(b -> interpreter.exec((BlockStmt) b, start));
         return interpreter.allSinksConstant();
+    }
+
+    /** 숫자·boolean 타입. 공격자가 값을 바꿔도 SQL이나 명령을 넣을 수 없다. 배열과 char는 뺀다. */
+    private static boolean isNumber(Type type) {
+        return NUMBERS.contains(type.asString().replaceFirst("^java\\.lang\\.", ""));
     }
 
     private static boolean isSink(Expression e, Sink spec) {
@@ -499,6 +517,9 @@ final class ConstantArgs {
                         builders.add(v.getNameAsString());
                     }
                     Value value = v.getInitializer().map(i -> eval(i, st)).orElse(Scalar.SAFE);
+                    if (isNumber(v.getType()) && !value.allConstant()) {
+                        value = Scalar.SAFE;
+                    }
                     st.vars.put(v.getNameAsString(), alias(v.getInitializer().orElse(null), v.getNameAsString(), value, st));
                 }
                 return Scalar.SAFE;
