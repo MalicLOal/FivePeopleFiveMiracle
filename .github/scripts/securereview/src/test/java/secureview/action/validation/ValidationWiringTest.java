@@ -96,6 +96,15 @@ class ValidationWiringTest {
     }
 
     @Test
+    void 원래_파일이_Java_21_문법이면_수정안을_문법_탓으로_숨기지_않는다() {
+        String src21 = SRC.replace("public class Dao {", "public class Dao { int k(Object o) { return switch (o) { case String s -> 1; default -> 0; }; }");
+        FixChecker checker = new FixChecker(FAKE_SEMGREP);
+        assertEquals(FixChecker.Status.NOT_CHECKED, checker.check("src/Dao.java", src21, finding(GOOD)).status());
+        assertEquals(FixChecker.Status.FAILED, checker.check("src/Dao.java", src21, finding(STILL_BAD)).status(),
+                "문법은 못 봐도 Semgrep 재검사는 한다");
+    }
+
+    @Test
     void 분석기가_오류나면_실패가_아니라_검사_안_함() {
         FixChecker.Check c = new FixChecker((p, s) -> {
             throw new IOException("Semgrep 실패");
