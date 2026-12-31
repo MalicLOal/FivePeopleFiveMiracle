@@ -8,9 +8,12 @@ import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
 import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.CallableDeclaration;
+import com.github.javaparser.ast.body.EnumDeclaration;
+import com.github.javaparser.ast.body.Parameter;
 import com.github.javaparser.ast.body.VariableDeclarator;
 import com.github.javaparser.ast.expr.*;
 import com.github.javaparser.ast.stmt.*;
+import com.github.javaparser.ast.type.Type;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -49,10 +52,17 @@ final class ConstantArgs {
                     "RandomAccessFile"), false),
             79, new Sink(Set.of("print", "println", "write", "format", "printf", "append"), Set.of(), false));
 
-    /** 상수 문자열에 써도 결과가 상수인 String 메서드. */
+    /** 상수에 써도 결과가 상수인 메서드. name은 enum, 나머지는 String. */
     private static final Set<String> PURE = Set.of("toString", "trim", "strip", "substring", "toLowerCase", "toUpperCase",
             "intern", "replace", "replaceAll", "replaceFirst", "concat", "charAt", "valueOf", "format", "join", "split",
-            "length", "toCharArray", "getBytes");
+            "length", "toCharArray", "getBytes", "name");
+
+    private static final Set<String> SAFE_TYPES = Set.of("byte", "short", "int", "long", "float", "double", "boolean",
+            "Byte", "Short", "Integer", "Long", "Float", "Double", "Boolean", "BigInteger", "BigDecimal",
+            "UUID", "LocalDate", "LocalTime", "LocalDateTime", "Instant");
+
+    /** StringBuilder를 바꾸고 자기 자신을 돌려주는 메서드. */
+    private static final Set<String> BUILDER_CHANGES = Set.of("append", "insert", "replace", "delete", "deleteCharAt", "reverse");
 
     private ConstantArgs() {
     }
@@ -64,6 +74,7 @@ final class ConstantArgs {
     /**
      * source의 line에 있는 위험한 호출의 인자가 모두 공격자가 바꿀 수 없는 값으로만 만들어지면 true. 같은 파일의 메서드 호출은 따라간다.
      * 상수가 아니어도 공격자가 바꿀 수 없다고 보는 값은 두 가지다: System.getProperty("...")와 대문자 이름의 필드(Utils.TESTFILES_DIR 같은 상수 관례).
+     * 숫자·날짜·UUID 타입과 같은 파일의 enum인 매개변수와 지역 변수는 값이 바뀌어도 코드를 넣을 수 없어 안전하다고 본다.
      */
     static boolean isConstant(String source, int line, int cwe) {
         Sink spec = SINKS.get(cwe);
@@ -71,7 +82,7 @@ final class ConstantArgs {
             return false;
         }
         ParseResult<CompilationUnit> parsed = new JavaParser(
-                new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17)).parse(source);
+                new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21)).parse(source);
         if (!parsed.isSuccessful() || parsed.getResult().isEmpty()) {
             return false;
         }
@@ -90,8 +101,22 @@ final class ConstantArgs {
             return false;
         }
         Interpreter interpreter = new Interpreter(sinks, unit, spec);
-        function.get().findFirst(BlockStmt.class).ifPresent(b -> interpreter.exec((BlockStmt) b, new State()));
+        State start = new State();
+        for (Object p : function.get().getParameters()) {
+            Parameter parameter = (Parameter) p;
+            if (isSafeType(parameter.getType(), unit)) {
+                start.vars.put(parameter.getNameAsString(), Scalar.SAFE);
+            }
+        }
+        function.get().findFirst(BlockStmt.class).ifPresent(b -> interpreter.exec((BlockStmt) b, start));
         return interpreter.allSinksConstant();
+    }
+
+    /** 숫자·날짜처럼 형식이 정해진 타입과 같은 파일의 enum. 공격자가 값을 바꿔도 SQL이나 명령을 넣을 수 없다. 배열과 char는 뺀다. */
+    private static boolean isSafeType(Type type, CompilationUnit unit) {
+        String name = type.asString().replaceFirst("^java\\.(lang|util|time|math)\\.", "");
+        return SAFE_TYPES.contains(name)
+                || unit.findAll(EnumDeclaration.class).stream().anyMatch(d -> d.getNameAsString().equals(name));
     }
 
     private static boolean isSink(Expression e, Sink spec) {
@@ -205,6 +230,7 @@ final class ConstantArgs {
     private static final class Interpreter {
         private final Map<Expression, Boolean> sinks = new LinkedHashMap<>();
         private final Sink spec;
+        private final CompilationUnit unit;
         /** StringBuilder·StringBuffer 변수. 문자열과 달리 다른 메서드에 넘기면 바뀔 수 있다. */
         private final Set<String> builders = new java.util.HashSet<>();
 
@@ -223,6 +249,7 @@ final class ConstantArgs {
 
         Interpreter(List<Expression> sinks, CompilationUnit unit, Sink spec) {
             this.spec = spec;
+            this.unit = unit;
             sinks.forEach(s -> this.sinks.put(s, null));
             methods = unit.findAll(MethodDeclaration.class);
             unit.findAll(ClassOrInterfaceDeclaration.class).forEach(c -> classes.add(c.getNameAsString()));
@@ -495,10 +522,15 @@ final class ConstantArgs {
             }
             if (e instanceof VariableDeclarationExpr d) {
                 for (VariableDeclarator v : d.getVariables()) {
-                    if (v.getType().isArrayType() || v.getType().asString().matches("(java\\.lang\\.)?String(Builder|Buffer)")) {
+                    if (v.getType().isArrayType() || v.getType().asString().matches("(java\\.lang\\.)?String(Builder|Buffer)")
+                            || v.getType().isVarType() && v.getInitializer().filter(i -> i instanceof ArrayCreationExpr
+                            || i instanceof ObjectCreationExpr o && o.getType().getNameAsString().matches("String(Builder|Buffer)")).isPresent()) {
                         builders.add(v.getNameAsString());
                     }
                     Value value = v.getInitializer().map(i -> eval(i, st)).orElse(Scalar.SAFE);
+                    if (isSafeType(v.getType(), unit) && !value.allConstant()) {
+                        value = Scalar.SAFE;
+                    }
                     st.vars.put(v.getNameAsString(), alias(v.getInitializer().orElse(null), v.getNameAsString(), value, st));
                 }
                 return Scalar.SAFE;
@@ -565,10 +597,23 @@ final class ConstantArgs {
                     .forEach(n -> st.vars.put(n, Scalar.UNKNOWN));
         }
 
+        /** sb.append(a).append(b)처럼 자기 자신을 돌려주는 호출이 이어지면 맨 앞의 변수 이름. 아니면 null. */
+        private static String root(Expression e) {
+            if (e instanceof NameExpr n) {
+                return n.getNameAsString();
+            }
+            if (e instanceof EnclosedExpr en) {
+                return root(en.getInner());
+            }
+            return e instanceof MethodCallExpr m && BUILDER_CHANGES.contains(m.getNameAsString())
+                    ? m.getScope().map(Interpreter::root).orElse(null) : null;
+        }
+
         /** b = a 처럼 바뀔 수 있는 객체를 두 이름이 가리키게 되면, 한쪽으로 바꾼 것을 따라갈 수 없으니 둘 다 모른다고 본다. */
         private Value alias(Expression from, String to, Value value, State st) {
-            if (from instanceof NameExpr n && (mutable(n.getNameAsString(), st) || builders.contains(to))) {
-                st.vars.put(n.getNameAsString(), Scalar.UNKNOWN);
+            String source = root(from);
+            if (source != null && (mutable(source, st) || from instanceof NameExpr && builders.contains(to))) {
+                st.vars.put(source, Scalar.UNKNOWN);
                 return Scalar.UNKNOWN;
             }
             return value;
@@ -630,7 +675,7 @@ final class ConstantArgs {
                 // 바뀔 수 있는 객체를 넣으면 나중에 바뀐 것을 따라갈 수 없으니 모르는 값으로 넣는다
                 List<Value> stored = new ArrayList<>(args);
                 for (int i = 0; i < stored.size(); i++) {
-                    if (m.getArgument(i) instanceof NameExpr n && mutable(n.getNameAsString(), st)) {
+                    if (root(m.getArgument(i)) != null && mutable(root(m.getArgument(i)), st)) {
                         stored.set(i, Scalar.UNKNOWN);
                     }
                 }
@@ -639,10 +684,11 @@ final class ConstantArgs {
                         : mapCall(scopeName, (MapValue) receiver, name, stored, st);
             }
             boolean argsConstant = args.stream().allMatch(Value::allConstant);
+            String changed = scope.map(Interpreter::root).orElse(null);
             if (name.equals("append") && receiver instanceof Scalar r) {
                 Scalar result = binary(BinaryExpr.Operator.PLUS, r, args.isEmpty() ? Scalar.SAFE : args.get(0).asScalar());
-                if (scopeName != null) {
-                    st.vars.put(scopeName, result);
+                if (changed != null) {
+                    st.vars.put(changed, result);
                 }
                 return result;
             }
@@ -650,8 +696,12 @@ final class ConstantArgs {
                     && scope.map(Object::toString).filter(s -> s.equals("System") || s.equals("java.lang.System")).isPresent()) {
                 return Scalar.SAFE; // 시스템 속성은 서버 설정이라 요청으로 바꿀 수 없다
             }
+            if (name.equals("nCopies") && args.size() == 2 && scope.filter(s -> s.toString().endsWith("Collections")).isPresent()) {
+                return new ListValue(List.of(args.get(1).asScalar()), false); // IN (?, ?, ?)의 물음표
+            }
             boolean stringStatic = scope.filter(s -> s.toString().equals("String") || s.toString().equals("java.lang.String")).isPresent();
-            if (PURE.contains(name) && (stringStatic || receiver instanceof Scalar)) {
+            boolean builderChange = BUILDER_CHANGES.contains(name) && builders.contains(changed);
+            if (PURE.contains(name) && !builderChange && (stringStatic || receiver instanceof Scalar)) {
                 Scalar r = stringStatic ? Scalar.SAFE : receiver.asScalar();
                 if (name.equals("charAt") && r.exact() instanceof String text && args.size() == 1
                         && args.get(0).asScalar().exact() instanceof Long i && i >= 0 && i < text.length()) {
@@ -666,12 +716,13 @@ final class ConstantArgs {
             Value result = target.isPresent() ? inline(target.get(), args) : Scalar.UNKNOWN;
             // 모르는 메서드(따라간 메서드도 포함): 넘겨진 지역 List·Map·StringBuilder는 바뀌었을 수 있다
             for (Expression a : m.getArguments()) {
-                if (a instanceof NameExpr n && (builders.contains(n.getNameAsString()) || !(st.get(n.getNameAsString()) instanceof Scalar))) {
-                    st.vars.put(n.getNameAsString(), Scalar.UNKNOWN);
+                String passed = root(a);
+                if (passed != null && (builders.contains(passed) || !(st.get(passed) instanceof Scalar))) {
+                    st.vars.put(passed, Scalar.UNKNOWN);
                 }
             }
-            if (scopeName != null && (builders.contains(scopeName) || !(receiver instanceof Scalar))) {
-                st.vars.put(scopeName, Scalar.UNKNOWN);
+            if (changed != null && (builders.contains(changed) || !(st.get(changed) instanceof Scalar))) {
+                st.vars.put(changed, Scalar.UNKNOWN);
             }
             return result;
         }
