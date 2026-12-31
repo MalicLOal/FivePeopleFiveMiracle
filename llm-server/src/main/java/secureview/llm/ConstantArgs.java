@@ -61,6 +61,9 @@ final class ConstantArgs {
             "Byte", "Short", "Integer", "Long", "Float", "Double", "Boolean", "BigInteger", "BigDecimal",
             "UUID", "LocalDate", "LocalTime", "LocalDateTime", "Instant");
 
+    /** StringBuilder를 바꾸고 자기 자신을 돌려주는 메서드. */
+    private static final Set<String> BUILDER_CHANGES = Set.of("append", "insert", "replace", "delete", "deleteCharAt", "reverse");
+
     private ConstantArgs() {
     }
 
@@ -519,7 +522,9 @@ final class ConstantArgs {
             }
             if (e instanceof VariableDeclarationExpr d) {
                 for (VariableDeclarator v : d.getVariables()) {
-                    if (v.getType().isArrayType() || v.getType().asString().matches("(java\\.lang\\.)?String(Builder|Buffer)")) {
+                    if (v.getType().isArrayType() || v.getType().asString().matches("(java\\.lang\\.)?String(Builder|Buffer)")
+                            || v.getType().isVarType() && v.getInitializer().filter(i -> i instanceof ArrayCreationExpr
+                            || i instanceof ObjectCreationExpr o && o.getType().getNameAsString().matches("String(Builder|Buffer)")).isPresent()) {
                         builders.add(v.getNameAsString());
                     }
                     Value value = v.getInitializer().map(i -> eval(i, st)).orElse(Scalar.SAFE);
@@ -592,10 +597,23 @@ final class ConstantArgs {
                     .forEach(n -> st.vars.put(n, Scalar.UNKNOWN));
         }
 
+        /** sb.append(a).append(b)처럼 자기 자신을 돌려주는 호출이 이어지면 맨 앞의 변수 이름. 아니면 null. */
+        private static String root(Expression e) {
+            if (e instanceof NameExpr n) {
+                return n.getNameAsString();
+            }
+            if (e instanceof EnclosedExpr en) {
+                return root(en.getInner());
+            }
+            return e instanceof MethodCallExpr m && BUILDER_CHANGES.contains(m.getNameAsString())
+                    ? m.getScope().map(Interpreter::root).orElse(null) : null;
+        }
+
         /** b = a 처럼 바뀔 수 있는 객체를 두 이름이 가리키게 되면, 한쪽으로 바꾼 것을 따라갈 수 없으니 둘 다 모른다고 본다. */
         private Value alias(Expression from, String to, Value value, State st) {
-            if (from instanceof NameExpr n && (mutable(n.getNameAsString(), st) || builders.contains(to))) {
-                st.vars.put(n.getNameAsString(), Scalar.UNKNOWN);
+            String source = root(from);
+            if (source != null && (mutable(source, st) || from instanceof NameExpr && builders.contains(to))) {
+                st.vars.put(source, Scalar.UNKNOWN);
                 return Scalar.UNKNOWN;
             }
             return value;
@@ -657,7 +675,7 @@ final class ConstantArgs {
                 // 바뀔 수 있는 객체를 넣으면 나중에 바뀐 것을 따라갈 수 없으니 모르는 값으로 넣는다
                 List<Value> stored = new ArrayList<>(args);
                 for (int i = 0; i < stored.size(); i++) {
-                    if (m.getArgument(i) instanceof NameExpr n && mutable(n.getNameAsString(), st)) {
+                    if (root(m.getArgument(i)) != null && mutable(root(m.getArgument(i)), st)) {
                         stored.set(i, Scalar.UNKNOWN);
                     }
                 }
@@ -666,10 +684,11 @@ final class ConstantArgs {
                         : mapCall(scopeName, (MapValue) receiver, name, stored, st);
             }
             boolean argsConstant = args.stream().allMatch(Value::allConstant);
+            String changed = scope.map(Interpreter::root).orElse(null);
             if (name.equals("append") && receiver instanceof Scalar r) {
                 Scalar result = binary(BinaryExpr.Operator.PLUS, r, args.isEmpty() ? Scalar.SAFE : args.get(0).asScalar());
-                if (scopeName != null) {
-                    st.vars.put(scopeName, result);
+                if (changed != null) {
+                    st.vars.put(changed, result);
                 }
                 return result;
             }
@@ -681,7 +700,8 @@ final class ConstantArgs {
                 return new ListValue(List.of(args.get(1).asScalar()), false); // IN (?, ?, ?)의 물음표
             }
             boolean stringStatic = scope.filter(s -> s.toString().equals("String") || s.toString().equals("java.lang.String")).isPresent();
-            if (PURE.contains(name) && (stringStatic || receiver instanceof Scalar)) {
+            boolean builderChange = BUILDER_CHANGES.contains(name) && builders.contains(changed);
+            if (PURE.contains(name) && !builderChange && (stringStatic || receiver instanceof Scalar)) {
                 Scalar r = stringStatic ? Scalar.SAFE : receiver.asScalar();
                 if (name.equals("charAt") && r.exact() instanceof String text && args.size() == 1
                         && args.get(0).asScalar().exact() instanceof Long i && i >= 0 && i < text.length()) {
@@ -696,12 +716,13 @@ final class ConstantArgs {
             Value result = target.isPresent() ? inline(target.get(), args) : Scalar.UNKNOWN;
             // 모르는 메서드(따라간 메서드도 포함): 넘겨진 지역 List·Map·StringBuilder는 바뀌었을 수 있다
             for (Expression a : m.getArguments()) {
-                if (a instanceof NameExpr n && (builders.contains(n.getNameAsString()) || !(st.get(n.getNameAsString()) instanceof Scalar))) {
-                    st.vars.put(n.getNameAsString(), Scalar.UNKNOWN);
+                String passed = root(a);
+                if (passed != null && (builders.contains(passed) || !(st.get(passed) instanceof Scalar))) {
+                    st.vars.put(passed, Scalar.UNKNOWN);
                 }
             }
-            if (scopeName != null && (builders.contains(scopeName) || !(receiver instanceof Scalar))) {
-                st.vars.put(scopeName, Scalar.UNKNOWN);
+            if (changed != null && (builders.contains(changed) || !(st.get(changed) instanceof Scalar))) {
+                st.vars.put(changed, Scalar.UNKNOWN);
             }
             return result;
         }

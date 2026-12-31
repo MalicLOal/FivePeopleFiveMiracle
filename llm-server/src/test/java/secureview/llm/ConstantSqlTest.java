@@ -332,4 +332,40 @@ class ConstantSqlTest {
                 "sb.append(param);",
                 "String sql = list.get(0).toString();"));
     }
+
+    @Test
+    void chainedAppendWithInputIsNotConstant() {
+        String[] changes = {
+                "sb.append(\" AND N='\").append(param).append(\"'\");",
+                "if (param != null) { sb.append(\" AND N='\").append(param).append(\"'\"); }",
+                "(sb).append(param);",
+                "sb.append(\"x\").insert(0, param);",
+                "sb.replace(0, 1, param);",
+                "sb.append(\"x\").replace(0, 1, param);",
+                "StringBuilder other = sb.append(\"x\"); other.append(param);",
+                "helper.fill(sb.append(\"x\"), param);"};
+        for (String change : changes) {
+            assertFalse(constant("StringBuilder sb = new StringBuilder(\"SELECT 1\");", change, "String sql = sb.toString();"), change);
+        }
+    }
+
+    @Test
+    void chainedAppendOfConstantsIsConstant() {
+        assertTrue(constant(
+                "StringBuilder sb = new StringBuilder(\"SELECT 1\");",
+                "sb.append(\" FROM U\").append(\" WHERE N=\").append(1);",
+                "String sql = sb.toString();"));
+    }
+
+    @Test
+    void varBuilderAndArrayChangesAreTracked() {
+        assertFalse(constant(
+                "var sb = new StringBuilder(\"SELECT 1\");",
+                "sb.insert(0, param);",
+                "String sql = sb.toString();"));
+        assertFalse(constant(
+                "var parts = new String[] {\"safe\"};",
+                "helper.fill(parts, param);",
+                "String sql = \"SELECT \" + parts[0];"));
+    }
 }
