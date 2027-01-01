@@ -64,4 +64,18 @@ class SanitizationClaimTest {
 
         assertEquals(Verdict.Result.LIKELY_FALSE_POSITIVE, v.result());
     }
+
+    /** 빈 답을 그대로 쓰면 사용자에게 "판단할 수 없습니다. (null)"이 보인다. 다시 물으면 대부분 제대로 답한다. */
+    @Test
+    void emptyAnswerIsAskedAgain() {
+        CodeContext c = code("void f(String name) {", "String p = name.replace(\"../\", \"\");", "new File(p);");
+        Finding path = new Finding("F", "A.java", 3, 3, "R", 22, "HIGH", "m", List.of("t"));
+        String empty = "{\"source\":null,\"externalInput\":null,\"sanitization\":null,\"sanitized\":null,\"evidenceLines\":[]}";
+        String real = "{\"source\":\"name\",\"externalInput\":true,\"sanitization\":\"없음\",\"sanitized\":false,\"evidenceLines\":[3]}";
+
+        assertEquals(Verdict.Result.TRUE_POSITIVE, new VerdictService(new FakeLlm(empty, real)).judgeFacts(path, c).result());
+        assertFalse(new VerdictService(new FakeLlm(empty, empty, empty)).judgeFacts(path, c).reason().contains("null"));
+        String word = empty.replaceFirst("null", "\"null\"");
+        assertEquals(Verdict.Result.TRUE_POSITIVE, new VerdictService(new FakeLlm(word, real)).judgeFacts(path, c).result());
+    }
 }

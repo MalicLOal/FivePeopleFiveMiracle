@@ -37,7 +37,7 @@ final class ConstantArgs {
 
     /**
      * CWE별 위험한 호출. methods는 메서드 이름, constructors는 new 뒤의 타입 이름.
-     * firstArgOnly면 첫 인자만 본다 (SQL은 둘째 인자부터 RowMapper 같은 것이라 상수가 아니어도 된다). 아니면 모든 인자를 본다.
+     * firstArgOnly면 첫 인자만 본다 (SQL은 둘째 인자부터 RowMapper 같은 것이라 상수가 아니어도 된다. batchUpdate는 SQL을 여러 개 받아 모두 본다). 아니면 모든 인자를 본다.
      */
     record Sink(Set<String> methods, Set<String> constructors, boolean firstArgOnly) {
     }
@@ -45,11 +45,11 @@ final class ConstantArgs {
     static final Map<Integer, Sink> SINKS = Map.of(
             89, new Sink(Set.of("executeQuery", "execute", "executeUpdate", "executeLargeUpdate", "addBatch",
                     "prepareStatement", "prepareCall", "query", "queryForObject", "queryForList", "queryForMap", "queryForRowSet",
-                    "queryForLong", "queryForInt", "update", "batchUpdate", "createQuery", "createSQLQuery", "createNativeQuery"),
+                    "queryForLong", "queryForInt", "update", "batchUpdate", "createQuery", "createSQLQuery", "createNativeQuery", "sql"),
                     Set.of(), true),
             78, new Sink(Set.of("exec", "command"), Set.of("ProcessBuilder"), false),
-            22, new Sink(Set.of("get", "of", "resolve"), Set.of("File", "FileInputStream", "FileOutputStream", "FileReader", "FileWriter",
-                    "RandomAccessFile", "FileSystemResource", "UrlResource"), false),
+            22, new Sink(Set.of("get", "of", "resolve", "resolveSibling", "getPath"), Set.of("File", "FileInputStream", "FileOutputStream", "FileReader", "FileWriter",
+                    "RandomAccessFile", "FileSystemResource", "UrlResource", "ZipFile", "JarFile", "PrintWriter"), false),
             79, new Sink(Set.of("print", "println", "write", "format", "printf", "append"), Set.of(), false));
 
     /** 상수에 써도 결과가 상수인 메서드. name은 enum, 나머지는 String. */
@@ -125,11 +125,15 @@ final class ConstantArgs {
                 return false; // 문자열을 만들 뿐 출력이 아니다
             }
             // 경로 조작의 get·of는 Paths.get, Path.of만
-            return m.getNameAsString().equals("resolve") || !(spec.constructors().contains("File") && m.getScope().map(Object::toString).filter(s -> s.endsWith("Paths")
+            return isCall(e, "resolve") || isCall(e, "resolveSibling") || isCall(e, "getPath") || !(spec.constructors().contains("File") && m.getScope().map(Object::toString).filter(s -> s.endsWith("Paths")
                     || s.endsWith("Path")).isEmpty());
         }
         return e instanceof ObjectCreationExpr o && !o.getArguments().isEmpty()
                 && spec.constructors().contains(o.getType().getNameAsString());
+    }
+
+    private static boolean isCall(Expression e, String name) {
+        return e instanceof MethodCallExpr m && m.getNameAsString().equals(name);
     }
 
     private static boolean covers(Node node, int line) {
@@ -504,9 +508,9 @@ final class ConstantArgs {
                 // 호출의 부작용이 반영되기 전에 인자를 본다
                 List<Expression> args = e instanceof MethodCallExpr m ? m.getArguments() : ((ObjectCreationExpr) e).getArguments();
                 State copy = st.copy();
-                boolean constant = (spec.firstArgOnly() ? args.subList(0, 1) : args).stream()
+                boolean constant = (spec.firstArgOnly() && !isCall(e, "batchUpdate") ? args.subList(0, 1) : args).stream()
                         .map(a -> eval(a, copy)).allMatch(Value::allConstant);
-                if (e instanceof MethodCallExpr m && m.getNameAsString().equals("resolve")) {
+                if (e instanceof MethodCallExpr m && (isCall(e, "resolve") || isCall(e, "resolveSibling"))) {
                     constant &= eval(m.getScope().orElse(m.getArgument(0)), copy).allConstant();
                 }
                 sinks.put(e, constant && !Boolean.FALSE.equals(sinks.get(e)));
@@ -777,7 +781,7 @@ final class ConstantArgs {
             }
             if (spec.constructors().contains("File") && isSink(m, spec)) {
                 // Paths.get(...)의 결과. base.resolve(...)는 base도 상수여야 한다
-                return new Scalar(argsConstant && (!name.equals("resolve") || receiver.allConstant()), null);
+                return new Scalar(argsConstant && (!name.startsWith("resolve") || receiver.allConstant()), null);
             }
             Optional<MethodDeclaration> target = target(m);
             Value result = target.isPresent() ? inline(target.get(), args) : Scalar.UNKNOWN;

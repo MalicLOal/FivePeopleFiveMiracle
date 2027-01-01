@@ -70,6 +70,8 @@ class ConstantArgsTrapsTest {
               void f5(String p) { StringBuilder q = new StringBuilder("S"); q.append(p, 0, 3); st.executeQuery(q.toString()); } //BAD
               void f6(String p) { String s = p; s.trim(); st.executeQuery("S" + s.replace("'", "")); } //BAD
               void f7(String p) { StringBuilder q = new StringBuilder("S"); StringBuilder[] h = {q}; h[0].append(p); st.executeQuery(q.toString()); } //BAD
+              void f8(String p) { jdbc.batchUpdate("DELETE FROM a", "DELETE FROM b WHERE c = '" + p + "'"); } //BAD
+              void f9(String p) { jdbc.update("DELETE FROM a"); client.sql("S" + p); } //BAD
               void g1(int n) { st.executeQuery("S LIMIT " + n); } //OK
               void g2(String p) { String s = "asc"; if ("d".equals(p)) s = "desc"; st.executeQuery("S ORDER BY id " + s); } //OK
               void g3(String p) { var s = "SELECT 1"; var t = s + " FROM U"; st.executeQuery(t); } //OK

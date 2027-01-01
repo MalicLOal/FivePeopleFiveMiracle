@@ -67,15 +67,15 @@ class LlmServicesTest {
         assertEquals(Verdict.Result.LIKELY_FALSE_POSITIVE, fromBound.result());
         assertTrue(fromBound.reason().contains("setInt 바인딩"));
 
-        String unknown = "{\"externalInput\":true,\"sanitized\":null}";
+        String unknown = "{\"source\":\"x\",\"externalInput\":true,\"sanitized\":null}";
         assertEquals(Verdict.Result.UNDETERMINED,
                 new VerdictService(new FakeLlm(unknown)).judge(FINDING, CONTEXT).result());
     }
 
     @Test
     void verdictRetriesWhenUndeterminedEvidenceOutOfRange() {
-        String outOfRange = "{\"externalInput\":null,\"sanitized\":null,\"evidenceLines\":[99]}";
-        String inRange = "{\"externalInput\":null,\"sanitized\":null,\"evidenceLines\":[16]}";
+        String outOfRange = "{\"source\":\"x\",\"externalInput\":null,\"sanitized\":null,\"evidenceLines\":[99]}";
+        String inRange = "{\"source\":\"x\",\"externalInput\":null,\"sanitized\":null,\"evidenceLines\":[16]}";
         FakeLlm llm = new FakeLlm(outOfRange, inRange);
 
         Verdict v = new VerdictService(llm).judge(FINDING, CONTEXT);
@@ -86,7 +86,7 @@ class LlmServicesTest {
 
     @Test
     void undeterminedWithoutEvidenceHasEmptyEvidenceList() {
-        Verdict v = new VerdictService(new FakeLlm("{\"externalInput\":null,\"sanitized\":null}")).judge(FINDING, CONTEXT);
+        Verdict v = new VerdictService(new FakeLlm("{\"source\":\"x\",\"externalInput\":null,\"sanitized\":null}")).judge(FINDING, CONTEXT);
 
         assertEquals(List.of(), v.evidenceLines());
     }

@@ -97,6 +97,17 @@ class ConstantArgsOtherCweTest {
         assertTrue(constant(22, "Object r = new FileSystemResource(Paths.get(\"/data\").resolve(\"a.txt\"));"));
     }
 
+    /** 같은 줄에 안전한 경로가 있어도 입력이 들어가는 쪽을 놓치면 안 된다. */
+    @Test
+    void constantPathNextToInputDoesNotHideTraversal() {
+        assertFalse(constant(22, "Files.copy(Path.of(\"/data/a\"), current.resolveSibling(param));"));
+        assertFalse(constant(22, "Files.copy(Path.of(\"/data/a\"), FileSystems.getDefault().getPath(param));"));
+        assertFalse(constant(22, "ZipFile z = new ZipFile(param); File f = new File(\"/data/a\");"));
+        assertFalse(constant(22, "JarFile z = new JarFile(param); File f = new File(\"/data/a\");"));
+        assertFalse(constant(22, "PrintWriter w = new PrintWriter(param + \".txt\"); File f = new File(\"/data/a\");"));
+        assertTrue(constant(22, "Path p = FileSystems.getDefault().getPath(\"/data\", \"a.txt\");"));
+    }
+
     /** String.format은 문자열을 만들 뿐 출력이 아니다. 같은 줄의 다른 값을 대신 판정하면 안 된다. */
     @Test
     void constantFormatNextToInputDoesNotHideXss() {
