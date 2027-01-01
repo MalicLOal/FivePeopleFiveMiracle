@@ -9,7 +9,7 @@ import java.util.stream.IntStream;
  * S4 출력: 경고 라인을 포함한 코드 조각. 라인 번호는 원본 파일 기준(1부터).
  *
  * @param wholeFunction true면 함수 전체, false면 경고 라인 ±30줄 조각
- * @param related       함수가 쓰는 클래스 필드 선언 (라인 번호 → 코드). 상수 여부 판단용
+ * @param related       함수가 쓰는 클래스 필드 선언과 함수가 부르는 같은 파일의 짧은 메서드 (라인 번호 → 코드)
  */
 public record CodeContext(String file, int startLine, int endLine, List<String> lines,
                           boolean wholeFunction, SortedMap<Integer, String> related) {

@@ -198,8 +198,16 @@ public final class VerdictService {
         return Verdict.Result.UNDETERMINED;
     }
 
+    /** 모델이 빈 답 대신 글자 "null"을 적기도 한다. */
+    private static boolean isEmpty(String text) {
+        return text == null || text.isBlank() || text.equals("null");
+    }
+
     /** 판정(진짜 취약점/오탐 추정)에는 근거 라인이 필수이고, 근거 라인은 판정 불가일 때도 실제 코드 범위 안에 있어야 한다. */
     static String problemOf(Response r, boolean condition, CodeContext context) {
+        if (!condition && decide(r, false) == Verdict.Result.UNDETERMINED && isEmpty(r.source())) {
+            return "source가 비어 있음";
+        }
         boolean noEvidence = r.evidenceLines() == null || r.evidenceLines().isEmpty();
         if (noEvidence) {
             return decide(r, condition) == Verdict.Result.UNDETERMINED ? null : "evidenceLines가 비어 있음";

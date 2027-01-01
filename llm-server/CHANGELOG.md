@@ -2,6 +2,17 @@
 
 모든 버전은 Git 태그로 남아 있다. 특정 버전을 보려면 `git checkout v0.1.0`을 실행한다.
 
+## 다음 버전
+- **숫자 값 오탐 수정:** `LIMIT " + size`처럼 `int`·`long` 같은 숫자 타입만 이어 붙인 코드를 LLM이 SQL 삽입으로 판정하던 문제. 숫자 타입의 매개변수와 지역 변수에는 코드를 넣을 수 없으므로 `ConstantArgs`가 LLM 없이 오탐으로 판정한다. OWASP Benchmark 진짜 취약점 733건 중 잘못 거른 것은 0건
+- **형식이 정해진 값 오탐 수정:** 날짜, `UUID`, `BigDecimal`, 같은 파일의 enum, `IN (?, ?)`의 물음표 반복(`Collections.nCopies`)도 같은 이유로 안전하다고 본다
+- **Java 21 문법:** 레코드 패턴이나 패턴 switch가 있는 파일에서 함수를 찾지 못해 앞뒤 30줄만 LLM에 보내고, 상수 판정과 수정안 확인도 하지 못하던 문제
+- **도우미 메서드도 함께 보냄:** 함수가 부르는 같은 파일의 짧은 메서드(15줄 이하, 최대 3개)를 LLM에 함께 보낸다. 전에는 `Key.quote(name)` 같은 코드가 안전한지 알 수 없어 판정 불가가 됐다
+- **경로 판정 지시문 보완:** 객체를 만든 뒤 파일을 읽기 전에 폴더를 검사하는 코드와 `getFileName()`으로 파일 이름만 쓰는 코드를 안전한 처리의 예로 적었다. 전에는 이런 코드에 경로 조작 댓글이 달렸다
+- **진짜 취약점을 안전하다고 거르던 문제 수정:** `sql.append("…").append(name)`처럼 이어서 부르면 `ConstantArgs`가 첫 번째 값만 보고 뒤에 붙은 외부 입력을 놓쳐, LLM 없이 오탐으로 판정했다 (v1.2.0부터). `insert`·`replace`와 `var`로 선언한 `StringBuilder`도 같이 고쳤다
+- **같은 종류의 놓침을 더 찾아 수정:** 매개변수 이름이 `final` 필드와 같을 때, `synchronized` 안이나 도우미 메서드에서 `StringBuilder`를 바꿀 때, 2차원 배열, `Paths.get("…").resolve(name)`, `String.format`과 같은 줄에 있는 XSS 등에서도 진짜 취약점을 LLM 없이 오탐으로 판정했다. 찾은 모양은 `ConstantArgsTrapsTest`에 모아 두었다. OWASP Benchmark 결과는 고치기 전과 같다
+- **SQL을 여러 개 받는 호출:** `jdbc.batchUpdate("…", "…" + name)`에서 첫 번째 SQL만 보고 LLM 없이 오탐으로 판정했다. `JdbcClient.sql`, `resolveSibling`, `getPath`, `ZipFile`, `PrintWriter`도 위험한 호출로 본다
+- **판정 불가 이유의 `(null)`:** 모델이 빈 답을 주면 그대로 보여 주지 않고 다시 묻는다
+
 ## v1.3.1 (2026-12-06) — OpenAI 형식 외부 API를 기본으로
 - `SR_LLM_PROVIDER`가 없어도 OpenAI 형식 외부 API(`OpenAiCompatibleClient`)를 쓴다. 주소·모델 기본값은 Groq, `openai/gpt-oss-120b`라서 `SR_LLM_API_KEY`만 넣으면 된다. 로컬 Ollama는 `SR_LLM_PROVIDER=ollama`
 - `SR_LLM_PROVIDER=openai`와 기존 변수는 그대로 동작한다
