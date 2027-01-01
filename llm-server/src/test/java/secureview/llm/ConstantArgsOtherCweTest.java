@@ -80,4 +80,26 @@ class ConstantArgsOtherCweTest {
     void unsupportedCweIsNotDecided() {
         assertFalse(constant(798, "String password = \"secret\";"));
     }
+
+    @Test
+    void nestedArrayChangeIsTracked() {
+        assertFalse(constant(78,
+                "String[][] commands = {{\"sh\", \"-c\", \"ls\"}};",
+                "commands[0][2] = \"ls \" + param;",
+                "Process p = Runtime.getRuntime().exec(commands[0]);"));
+    }
+
+    @Test
+    void resolvedPathWithInputIsNotConstant() {
+        assertFalse(constant(22, "byte[] b = Files.readAllBytes(Paths.get(\"/data\").resolve(param));"));
+        assertFalse(constant(22, "Object r = new FileSystemResource(Paths.get(\"/data\").resolve(param));"));
+        assertFalse(constant(22, "Path base = Path.of(param);", "Path p = base.resolve(\"a.txt\");"));
+        assertTrue(constant(22, "Object r = new FileSystemResource(Paths.get(\"/data\").resolve(\"a.txt\"));"));
+    }
+
+    /** String.format은 문자열을 만들 뿐 출력이 아니다. 같은 줄의 다른 값을 대신 판정하면 안 된다. */
+    @Test
+    void constantFormatNextToInputDoesNotHideXss() {
+        assertFalse(constant(79, "return \"<h1>\" + param + String.format(\"%d\", 1);"));
+    }
 }

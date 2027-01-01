@@ -71,7 +71,7 @@ final class FixValidator {
 
     private static Optional<CompilationUnit> parseAsClassBody(String members) {
         JavaParser parser = new JavaParser(
-                new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17));
+                new ParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_21));
         ParseResult<CompilationUnit> result = parser.parse("class X_ {\n" + members + "\n}");
         return result.isSuccessful() ? result.getResult() : Optional.empty();
     }
