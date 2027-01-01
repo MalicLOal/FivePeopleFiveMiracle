@@ -173,6 +173,8 @@ rules:
     patterns:
       - pattern-either:
           - pattern: (java.nio.file.Path $BASE).resolve($PATH)
+          - pattern: java.nio.file.Paths.get(...).resolve($PATH)
+          - pattern: java.nio.file.Path.of(...).resolve($PATH)
           - pattern: java.nio.file.Paths.get("...", ..., $PATH, ...)
           - pattern: java.nio.file.Path.of("...", ..., $PATH, ...)
       - metavariable-pattern:
