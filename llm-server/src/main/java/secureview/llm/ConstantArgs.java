@@ -48,8 +48,8 @@ final class ConstantArgs {
                     "queryForLong", "queryForInt", "update", "batchUpdate", "createQuery", "createSQLQuery", "createNativeQuery"),
                     Set.of(), true),
             78, new Sink(Set.of("exec", "command"), Set.of("ProcessBuilder"), false),
-            22, new Sink(Set.of("get", "of"), Set.of("File", "FileInputStream", "FileOutputStream", "FileReader", "FileWriter",
-                    "RandomAccessFile"), false),
+            22, new Sink(Set.of("get", "of", "resolve"), Set.of("File", "FileInputStream", "FileOutputStream", "FileReader", "FileWriter",
+                    "RandomAccessFile", "FileSystemResource", "UrlResource"), false),
             79, new Sink(Set.of("print", "println", "write", "format", "printf", "append"), Set.of(), false));
 
     /** 상수에 써도 결과가 상수인 메서드. name은 enum, 나머지는 String. */
@@ -104,9 +104,8 @@ final class ConstantArgs {
         State start = new State();
         for (Object p : function.get().getParameters()) {
             Parameter parameter = (Parameter) p;
-            if (isSafeType(parameter.getType(), unit)) {
-                start.vars.put(parameter.getNameAsString(), Scalar.SAFE);
-            }
+            // 안전하지 않은 매개변수도 넣는다. 빠뜨리면 이름이 같은 final 필드의 값으로 잘못 계산한다
+            start.vars.put(parameter.getNameAsString(), isSafeType(parameter.getType(), unit) ? Scalar.SAFE : Scalar.UNKNOWN);
         }
         function.get().findFirst(BlockStmt.class).ifPresent(b -> interpreter.exec((BlockStmt) b, start));
         return interpreter.allSinksConstant();
@@ -121,8 +120,12 @@ final class ConstantArgs {
 
     private static boolean isSink(Expression e, Sink spec) {
         if (e instanceof MethodCallExpr m && !m.getArguments().isEmpty() && spec.methods().contains(m.getNameAsString())) {
+            String scope = m.getScope().map(Object::toString).orElse("");
+            if (m.getNameAsString().equals("format") && (scope.equals("String") || scope.equals("java.lang.String"))) {
+                return false; // 문자열을 만들 뿐 출력이 아니다
+            }
             // 경로 조작의 get·of는 Paths.get, Path.of만
-            return !(spec.constructors().contains("File") && m.getScope().map(Object::toString).filter(s -> s.endsWith("Paths")
+            return m.getNameAsString().equals("resolve") || !(spec.constructors().contains("File") && m.getScope().map(Object::toString).filter(s -> s.endsWith("Paths")
                     || s.endsWith("Path")).isEmpty());
         }
         return e instanceof ObjectCreationExpr o && !o.getArguments().isEmpty()
@@ -256,7 +259,16 @@ final class ConstantArgs {
             unit.findAll(com.github.javaparser.ast.body.FieldDeclaration.class).stream()
                     .filter(com.github.javaparser.ast.body.FieldDeclaration::isFinal)
                     .flatMap(d -> d.getVariables().stream())
+                    .filter(v -> !changedField(v))
                     .forEach(v -> v.getInitializer().ifPresent(i -> finalFields.put(v.getNameAsString(), i)));
+        }
+
+        /** final이어도 내용이 바뀌는 필드: StringBuilder와, 파일 안에서 원소를 대입하는 배열. */
+        private boolean changedField(VariableDeclarator v) {
+            return v.getType().isArrayType()
+                    ? unit.findAll(AssignExpr.class).stream().anyMatch(a -> a.getTarget() instanceof ArrayAccessExpr
+                    && a.getTarget().toString().matches("(.*\\.)?" + v.getNameAsString() + "\\[.*"))
+                    : isBuilder(v.getType());
         }
 
         /** 같은 파일의 메서드 하나로 정해지는 호출이면 그 메서드. f(), this.f(), new 내부클래스().f() 만 따라간다. */
@@ -279,6 +291,9 @@ final class ConstantArgs {
             State st = new State();
             for (int i = 0; i < args.size(); i++) {
                 st.vars.put(d.getParameter(i).getNameAsString(), args.get(i));
+                if (isBuilder(d.getParameter(i).getType())) {
+                    builders.add(d.getParameter(i).getNameAsString());
+                }
             }
             returns.push(new ArrayList<>());
             calling.push(d);
@@ -341,8 +356,13 @@ final class ConstantArgs {
             }
             if (s instanceof ForEachStmt f) {
                 Value iterable = eval(f.getIterable(), st);
+                VariableDeclarator item = f.getVariable().getVariables().get(0);
+                if (isBuilder(item.getType())) { // 원소를 바꾸면 원래 배열·List도 바뀐다
+                    builders.add(item.getNameAsString());
+                    forgetMutablesIn(f.getIterable(), st);
+                }
                 State loop = st.copy();
-                loop.vars.put(f.getVariable().getVariables().get(0).getNameAsString(), new Scalar(iterable.allConstant(), null));
+                loop.vars.put(item.getNameAsString(), new Scalar(iterable.allConstant(), null));
                 return loopMerge(f.getBody(), st, loop);
             }
             if (s instanceof ForStmt f) {
@@ -380,7 +400,12 @@ final class ConstantArgs {
             if (s instanceof LabeledStmt l) {
                 return exec(l.getStatement(), st);
             }
+            if (s instanceof SynchronizedStmt sync) {
+                eval(sync.getExpression(), st);
+                return exec(sync.getBody(), st);
+            }
             // 모르는 문장: 안에서 대입되는 변수는 모두 상수가 아니게 하고, 안의 SQL 호출은 판정하지 않는다
+            forgetMutablesIn(s, st);
             s.findAll(AssignExpr.class).forEach(a -> st.vars.put(a.getTarget().toString(), Scalar.UNKNOWN));
             s.findAll(Expression.class).forEach(c -> sinks.replace(c, false));
             return st;
@@ -398,19 +423,25 @@ final class ConstantArgs {
             }
         }
 
-        /** 반복문 본문은 0번 또는 여러 번 돈다. 두 번 돌려 바뀐 값을 퍼뜨리고, 처음 상태·break 시점 상태와 합친다. */
+        /**
+         * 반복문 본문은 0번 또는 여러 번 돈다. 상태가 더 바뀌지 않을 때까지 돌려 바뀐 값을 퍼뜨리고, 처음 상태·break 시점 상태와 합친다.
+         * 합칠수록 아는 값이 줄기만 하므로 반드시 멈춘다.
+         */
         private State loopMerge(Statement body, State before, State loop) {
             breaks.push(new ArrayList<>());
             continues.push(new ArrayList<>());
-            State once = exec(body, loop);
-            for (State c : continues.peek()) {
-                once = State.merge(once, c);
-            }
-            State twice = exec(body, State.merge(loop, once));
-            for (State c : continues.pop()) {
-                twice = State.merge(twice, c);
-            }
-            State result = State.merge(before, State.merge(once, twice));
+            State result = loop;
+            State previous;
+            do {
+                previous = result;
+                State after = exec(body, previous.copy());
+                for (State c : continues.peek()) {
+                    after = State.merge(after, c);
+                }
+                result = State.merge(previous, after);
+            } while (!result.vars.equals(previous.vars));
+            continues.pop();
+            result = State.merge(before, result);
             for (State b : breaks.pop()) {
                 result = State.merge(result, b);
             }
@@ -475,6 +506,9 @@ final class ConstantArgs {
                 State copy = st.copy();
                 boolean constant = (spec.firstArgOnly() ? args.subList(0, 1) : args).stream()
                         .map(a -> eval(a, copy)).allMatch(Value::allConstant);
+                if (e instanceof MethodCallExpr m && m.getNameAsString().equals("resolve")) {
+                    constant &= eval(m.getScope().orElse(m.getArgument(0)), copy).allConstant();
+                }
                 sinks.put(e, constant && !Boolean.FALSE.equals(sinks.get(e)));
             }
             return evalInner(e, st);
@@ -522,8 +556,9 @@ final class ConstantArgs {
             }
             if (e instanceof VariableDeclarationExpr d) {
                 for (VariableDeclarator v : d.getVariables()) {
-                    if (v.getType().isArrayType() || v.getType().asString().matches("(java\\.lang\\.)?String(Builder|Buffer)")
-                            || v.getType().isVarType() && v.getInitializer().filter(i -> i instanceof ArrayCreationExpr
+                    // var에 메서드 결과를 담으면 StringBuilder일 수 있다
+                    if (isBuilder(v.getType())
+                            || v.getType().isVarType() && v.getInitializer().filter(i -> i instanceof ArrayCreationExpr || i instanceof MethodCallExpr
                             || i instanceof ObjectCreationExpr o && o.getType().getNameAsString().matches("String(Builder|Buffer)")).isPresent()) {
                         builders.add(v.getNameAsString());
                     }
@@ -565,7 +600,9 @@ final class ConstantArgs {
                 return a.getInitializer().map(i -> eval(i, st)).orElse(Scalar.SAFE);
             }
             if (e instanceof ArrayInitializerExpr a) {
-                return new Scalar(a.getValues().stream().allMatch(v -> eval(v, st).asScalar().constant()), null);
+                boolean constant = a.getValues().stream().allMatch(v -> eval(v, st).asScalar().constant());
+                a.getValues().forEach(v -> forget(v, st)); // 배열에 담긴 StringBuilder는 배열을 거쳐 바뀔 수 있다
+                return new Scalar(constant, null);
             }
             if (e instanceof ArrayAccessExpr a) {
                 eval(a.getIndex(), st);
@@ -582,8 +619,13 @@ final class ConstantArgs {
             }
             // 필드 접근, 람다, 메서드 참조 등: 따라가지 않는다. 안에서 쓰는 바뀔 수 있는 지역 변수는 바뀌었다고 본다
             e.findAll(Expression.class).forEach(c -> sinks.replace(c, false));
+            e.findAll(AssignExpr.class).forEach(a -> st.vars.put(a.getTarget().toString(), Scalar.UNKNOWN));
             forgetMutablesIn(e, st);
             return Scalar.UNKNOWN;
+        }
+
+        private static boolean isBuilder(Type type) {
+            return type.isArrayType() || type.asString().matches("(java\\.lang\\.)?String(Builder|Buffer)");
         }
 
         /** StringBuilder·배열·List·Map 변수. 같은 객체를 여러 이름이 가리키거나 다른 코드가 바꿀 수 있다. */
@@ -592,9 +634,19 @@ final class ConstantArgs {
         }
 
         private void forgetMutablesIn(Node node, State st) {
-            node.findAll(NameExpr.class).stream().map(NameExpr::getNameAsString)
+            // sb::append의 sb는 이름이 아니라 타입으로 읽힌다
+            java.util.stream.Stream.concat(node.findAll(NameExpr.class).stream().map(NameExpr::getNameAsString),
+                            node.findAll(MethodReferenceExpr.class).stream().map(r -> r.getScope().toString()))
                     .filter(n -> mutable(n, st)).toList()
                     .forEach(n -> st.vars.put(n, Scalar.UNKNOWN));
+        }
+
+        /** 바뀔 수 있는 변수를 다른 객체나 메서드에 넘겼다. 그쪽에서 바꿀 수 있으니 이제 모르는 값이다. */
+        private void forget(Expression passed, State st) {
+            String name = root(passed);
+            if (name != null && mutable(name, st)) {
+                st.vars.put(name, Scalar.UNKNOWN);
+            }
         }
 
         /** sb.append(a).append(b)처럼 자기 자신을 돌려주는 호출이 이어지면 맨 앞의 변수 이름. 아니면 null. */
@@ -605,6 +657,9 @@ final class ConstantArgs {
             if (e instanceof EnclosedExpr en) {
                 return root(en.getInner());
             }
+            if (e instanceof CastExpr c) {
+                return root(c.getExpression());
+            }
             return e instanceof MethodCallExpr m && BUILDER_CHANGES.contains(m.getNameAsString())
                     ? m.getScope().map(Interpreter::root).orElse(null) : null;
         }
@@ -614,6 +669,12 @@ final class ConstantArgs {
             String source = root(from);
             if (source != null && (mutable(source, st) || from instanceof NameExpr && builders.contains(to))) {
                 st.vars.put(source, Scalar.UNKNOWN);
+                return Scalar.UNKNOWN;
+            }
+            // StringBuilder r = 조건 ? sb : other, String[] row = rows[0]: 안에 나온 것 중 하나를 가리킨다
+            if (builders.contains(to) && (from instanceof ConditionalExpr || from instanceof ArrayAccessExpr)
+                    && from.findAll(NameExpr.class).stream().anyMatch(n -> mutable(n.getNameAsString(), st))) {
+                forgetMutablesIn(from, st);
                 return Scalar.UNKNOWN;
             }
             return value;
@@ -631,7 +692,11 @@ final class ConstantArgs {
                 st.vars.put(name, value);
                 return value;
             }
-            if (target instanceof ArrayAccessExpr arr && arr.getName() instanceof NameExpr n) {
+            Expression array = target;
+            while (array instanceof ArrayAccessExpr arr) { // a[0][1] = x 는 a를 바꾼다
+                array = arr.getName();
+            }
+            if (target instanceof ArrayAccessExpr && array instanceof NameExpr n) {
                 Scalar old = st.get(n.getNameAsString()).asScalar();
                 st.vars.put(n.getNameAsString(), new Scalar(old.constant() && value.asScalar().constant(), null));
             }
@@ -661,6 +726,7 @@ final class ConstantArgs {
                 Object exact = args.isEmpty() ? "" : args.size() == 1 && args.get(0).exact() instanceof String s ? s : null;
                 return new Scalar(constant, exact);
             }
+            o.getArguments().forEach(a -> forget(a, st));
             return Scalar.UNKNOWN;
         }
 
@@ -710,20 +776,14 @@ final class ConstantArgs {
                 return new Scalar(r.constant() && argsConstant, null);
             }
             if (spec.constructors().contains("File") && isSink(m, spec)) {
-                return new Scalar(argsConstant, null); // Paths.get(...)의 결과
+                // Paths.get(...)의 결과. base.resolve(...)는 base도 상수여야 한다
+                return new Scalar(argsConstant && (!name.equals("resolve") || receiver.allConstant()), null);
             }
             Optional<MethodDeclaration> target = target(m);
             Value result = target.isPresent() ? inline(target.get(), args) : Scalar.UNKNOWN;
             // 모르는 메서드(따라간 메서드도 포함): 넘겨진 지역 List·Map·StringBuilder는 바뀌었을 수 있다
-            for (Expression a : m.getArguments()) {
-                String passed = root(a);
-                if (passed != null && (builders.contains(passed) || !(st.get(passed) instanceof Scalar))) {
-                    st.vars.put(passed, Scalar.UNKNOWN);
-                }
-            }
-            if (changed != null && (builders.contains(changed) || !(st.get(changed) instanceof Scalar))) {
-                st.vars.put(changed, Scalar.UNKNOWN);
-            }
+            m.getArguments().forEach(a -> forget(a, st));
+            scope.ifPresent(o -> forget(o, st));
             return result;
         }
 

@@ -368,4 +368,42 @@ class ConstantSqlTest {
                 "helper.fill(parts, param);",
                 "String sql = \"SELECT \" + parts[0];"));
     }
+
+    @Test
+    void parameterHidingFinalFieldIsNotConstant() {
+        String src = String.join("\n",
+                "class A {",
+                "  private final String sort = \"id\";",
+                "  void a() { statement.executeQuery(\"SELECT * FROM U ORDER BY \" + sort); }",
+                "  void b(String sort) { statement.executeQuery(\"SELECT * FROM U ORDER BY \" + sort); }",
+                "}");
+        assertTrue(ConstantArgs.isConstant(src, 3));
+        assertFalse(ConstantArgs.isConstant(src, 4));
+    }
+
+    @Test
+    void changesInsideSynchronizedAreTracked() {
+        assertFalse(constant(
+                "StringBuilder sb = new StringBuilder(\"SELECT 1\");",
+                "synchronized (this) { sb.append(param); }",
+                "String sql = sb.toString();"));
+        assertTrue(constant(
+                "StringBuilder sb = new StringBuilder(\"SELECT 1\");",
+                "synchronized (this) { sb.append(\" FROM U\"); }",
+                "String sql = sb.toString();"));
+    }
+
+    @Test
+    void builderParameterChangedInHelperIsNotConstant() {
+        String[] body = {"String sql = add(new StringBuilder(\"SELECT ''\"), param).toString();"};
+        assertFalse(ConstantArgs.isConstant(source(body,
+                "  private StringBuilder add(StringBuilder q, String v) { q.insert(8, v); return q; }"), sink(body)));
+    }
+
+    @Test
+    void varBuilderFromHelperIsTracked() {
+        String[] body = {"var sb = base();", "sb.insert(0, param);", "String sql = sb.toString();"};
+        assertFalse(ConstantArgs.isConstant(source(body,
+                "  private StringBuilder base() { return new StringBuilder(\"SELECT 1\"); }"), sink(body)));
+    }
 }
